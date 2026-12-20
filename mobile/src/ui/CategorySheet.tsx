@@ -13,7 +13,7 @@ import { Txt } from './Txt';
 import { Icon } from './Icon';
 import { Button } from './Button';
 import { PressableScale } from './PressableScale';
-import { Field, IconGrid } from './DishEditor';
+import { Field, IconGrid } from './form';
 import { tint } from './parts';
 
 const TINTS: Tint[] = ['wrap', 'burger', 'snack', 'drink'];

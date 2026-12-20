@@ -3,7 +3,8 @@
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react';
 import { load, save } from '@/lib/storage';
 import { strings, type Lang, type StrKey } from '@/i18n/strings';
-import { demoCategories, demoMenu, staff as staffList, type Category, type MenuItem, type Staff } from '@/data/demo';
+import { demoCategories, demoMenu, demoProducts, demoRecipes, staff as staffList, type Category, type MenuItem, type Product, type Staff } from '@/data/demo';
+import { notifyNow, remindCount } from '@/lib/notify';
 import { dropPhoto } from '@/lib/photos';
 import { applyTheme, type ThemeName } from '@/theme/tokens';
 
@@ -38,6 +39,32 @@ export type HistoryEntry = {
   before: Pick<Order, 'lines' | 'total' | 'parts'>;
   after?: Pick<Order, 'lines' | 'total' | 'parts'>;
 };
+
+// Движение по складу: приход, продажа, возврат (удалённый/изменённый чек), пересчёт
+export type StockMove = {
+  at: number;
+  productId: number;
+  delta: number; // + пришло, − ушло
+  kind: 'in' | 'sale' | 'void' | 'count';
+  by: number; // кто
+  orderNo?: number;
+  note?: string;
+};
+export type StockPeriod = 'day' | 'week' | 'month';
+export type StockSettings = { period: StockPeriod; lastCount: number | null; notify: boolean };
+
+const round3 = (n: number) => Math.round(n * 1000) / 1000;
+
+// Следующий пересчёт: через выбранный период после прошлого, в 9:00
+export function nextCountDate(st: StockSettings): Date | null {
+  if (!st.lastCount) return null;
+  const d = new Date(st.lastCount);
+  if (st.period === 'day') d.setDate(d.getDate() + 1);
+  else if (st.period === 'week') d.setDate(d.getDate() + 7);
+  else d.setMonth(d.getMonth() + 1);
+  d.setHours(9, 0, 0, 0);
+  return d;
+}
 
 // Итог закрытой смены
 export type ClosedShift = Shift & {
@@ -80,6 +107,17 @@ type Ctx = {
   toggleDish: (id: number) => void; // в продаже / в стоп-листе
   saveCategory: (c: Omit<Category, 'id'> & { id?: string }) => Category;
   deleteCategory: (id: string) => boolean; // false — в категории есть блюда
+
+  // Склад
+  products: Product[];
+  moves: StockMove[];
+  stock: StockSettings;
+  lowProducts: Product[]; // на минимуме или меньше
+  saveProduct: (p: Omit<Product, 'id'> & { id?: number }) => Product;
+  deleteProduct: (id: number) => void;
+  receive: (productId: number, amount: number, note?: string) => void;
+  applyCount: (actual: Record<number, number>) => void;
+  setStock: (patch: Partial<StockSettings>) => void;
 
   user: Staff | null;
   login: (pin: string) => Staff | null;
@@ -130,12 +168,15 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   const [history, setHistory] = useState<HistoryEntry[]>([]);
   const [menu, setMenu] = useState<MenuItem[]>(demoMenu);
   const [categories, setCategories] = useState<Category[]>(demoCategories);
+  const [products, setProducts] = useState<Product[]>(demoProducts);
+  const [moves, setMoves] = useState<StockMove[]>([]);
+  const [stock, setStockState] = useState<StockSettings>({ period: 'week', lastCount: null, notify: true });
   const [adminId, setAdminId] = useState<number | null>(null);
 
   // Загружаем сохранённое с устройства при запуске
   useEffect(() => {
     (async () => {
-      const [l, th, ob, u, s, n, o, h, m, c] = await Promise.all([
+      const [l, th, ob, u, s, n, o, h, m, c, pr, mv, st, seeded] = await Promise.all([
         load<Lang | null>('lang', null),
         load<ThemeName>('theme', 'light'),
         load<boolean>('onboarded', false),
@@ -146,6 +187,10 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         load<HistoryEntry[]>('history', []),
         load<MenuItem[] | null>('menu', null),
         load<Category[] | null>('cats', null),
+        load<Product[] | null>('products', null),
+        load<StockMove[]>('moves', []),
+        load<StockSettings | null>('stock', null),
+        load<boolean>('recipesSeeded', false),
       ]);
       if (l) setLangState(l);
       applyTheme(th);
@@ -156,7 +201,23 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       setOrderNo(n);
       setOrders(o);
       setHistory(h);
-      if (m) setMenu(m);
+      // Склад впервые: подставляем демо-продукты и техкарты к блюдам стартового меню
+      const withRecipes = (list: MenuItem[]) =>
+        list.map((x) => {
+          const demo = demoMenu.find((d) => d.id === x.id);
+          return !x.recipe && demoRecipes[x.id] && demo && demo.name.ru === x.name.ru ? { ...x, recipe: demoRecipes[x.id] } : x;
+        });
+      if (pr) setProducts(pr);
+      if (seeded) setMenu(m ?? demoMenu);
+      else {
+        // один раз: техкарты стартового меню сохраняем на устройство
+        const seededMenu = withRecipes(m ?? demoMenu);
+        setMenu(seededMenu);
+        save('menu', seededMenu);
+        save('recipesSeeded', true);
+      }
+      setMoves(mv);
+      if (st) setStockState(st);
       // у категорий из старых версий могло не быть иконки — берём из стартового меню
       if (c) setCategories(c.map((x) => ({ ...x, icon: x.icon ?? demoCategories.find((d) => d.id === x.id)?.icon ?? 'dish' })));
       setHydrated(true);
@@ -293,6 +354,108 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     [userId]
   );
 
+  // ---------- Склад ----------
+  const writeProducts = useCallback((next: Product[]) => {
+    setProducts(next);
+    save('products', next);
+  }, []);
+  const lowProducts = useMemo(() => products.filter((p) => p.qty <= p.min), [products]);
+
+  // Сколько продуктов уходит на эти строки заказа (по техкартам блюд)
+  const consumption = useCallback(
+    (lines: OrderLine[]) => {
+      const need = new Map<number, number>();
+      for (const l of lines) {
+        const item = menu.find((m) => m.id === l.id);
+        for (const r of item?.recipe ?? []) need.set(r.productId, (need.get(r.productId) ?? 0) + r.amount * l.qty);
+      }
+      return need;
+    },
+    [menu]
+  );
+
+  // Изменить остатки, записать движения и предупредить, если продукт дошёл до минимума
+  const applyDeltas = useCallback(
+    (deltas: Map<number, number>, kind: StockMove['kind'], extra?: { orderNo?: number; note?: string }) => {
+      if (deltas.size === 0) return;
+      const at = Date.now();
+      const by = userId ?? 0;
+      const newMoves: StockMove[] = [];
+      const crossed: Product[] = [];
+      const next = products.map((p) => {
+        const d = deltas.get(p.id);
+        if (!d) return p;
+        const qty = Math.max(0, round3(p.qty + d)); // меньше нуля на складе быть не может
+        newMoves.push({ at, productId: p.id, delta: round3(qty - p.qty), kind, by, ...extra });
+        const np = { ...p, qty };
+        if (p.qty > p.min && qty <= p.min) crossed.push(np);
+        return np;
+      });
+      writeProducts(next);
+      setMoves((old) => {
+        const all = [...newMoves, ...old].slice(0, 2000);
+        save('moves', all);
+        return all;
+      });
+      if (crossed.length && stock.notify) {
+        const names = crossed.map((p) => p.name[lang] || p.name.ru).join(', ');
+        notifyNow(strings[lang]['st.notifyTitle'], strings[lang]['st.notifyBody'].replace('{names}', names));
+      }
+    },
+    [products, userId, writeProducts, stock.notify, lang]
+  );
+
+  const saveProduct = useCallback(
+    (p: Omit<Product, 'id'> & { id?: number }) => {
+      const old = p.id != null ? products.find((x) => x.id === p.id) : undefined;
+      const prod: Product = { ...p, qty: round3(p.qty), min: round3(p.min), id: p.id ?? Math.max(0, ...products.map((x) => x.id)) + 1 };
+      writeProducts(old ? products.map((x) => (x.id === prod.id ? prod : x)) : [...products, prod]);
+      return prod;
+    },
+    [products, writeProducts]
+  );
+  const deleteProduct = useCallback(
+    (id: number) => {
+      writeProducts(products.filter((x) => x.id !== id));
+      // убираем продукт и из техкарт
+      writeMenu(menu.map((m) => (m.recipe?.some((r) => r.productId === id) ? { ...m, recipe: m.recipe.filter((r) => r.productId !== id) } : m)));
+    },
+    [products, menu, writeProducts, writeMenu]
+  );
+  const receive = useCallback(
+    (productId: number, amount: number, note?: string) => {
+      if (amount <= 0) return;
+      applyDeltas(new Map([[productId, amount]]), 'in', note ? { note } : undefined);
+    },
+    [applyDeltas]
+  );
+  const setStock = useCallback((patch: Partial<StockSettings>) => {
+    setStockState((old) => {
+      const next = { ...old, ...patch };
+      save('stock', next);
+      return next;
+    });
+  }, []);
+  const applyCount = useCallback(
+    (actual: Record<number, number>) => {
+      const deltas = new Map<number, number>();
+      for (const p of products) {
+        const a = actual[p.id];
+        if (a != null && round3(a - p.qty) !== 0) deltas.set(p.id, a - p.qty);
+      }
+      applyDeltas(deltas, 'count');
+      setStock({ lastCount: Date.now() });
+    },
+    [products, applyDeltas, setStock]
+  );
+
+  // Напоминание о следующем пересчёте
+  useEffect(() => {
+    if (!hydrated) return;
+    const at = nextCountDate(stock);
+    remindCount(stock.notify ? at : null, strings[lang]['st.remindTitle'], strings[lang]['st.remindBody']);
+  }, [hydrated, stock, lang]);
+
   // Чеки текущей смены и итоги по ним
   const summary = useMemo<ShiftSummary | null>(() => {
     if (!shift) return null;
@@ -354,8 +517,10 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       const at = Date.now();
       writeOrders(orders.map((x) => (x.no === no ? { ...x, deleted: { by: admin.id, at }, synced: false } : x)));
       writeHistory({ at, by: admin.id, cashier: o.staffId, orderNo: no, action: 'delete', before: { lines: o.lines, total: o.total, parts: o.parts } });
+      // продукты удалённого чека возвращаются на склад
+      applyDeltas(consumption(o.lines), 'void', { orderNo: no });
     },
-    [orders, admin, writeOrders, writeHistory]
+    [orders, admin, writeOrders, writeHistory, consumption, applyDeltas]
   );
 
   const editOrder = useCallback(
@@ -386,8 +551,17 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         before: { lines: o.lines, total: o.total, parts: o.parts },
         after: { lines, total, parts },
       });
+      // разница по продуктам: было меньше блюд — вернуть, стало больше — списать
+      const was = consumption(o.lines);
+      const now = consumption(lines);
+      const diff = new Map<number, number>();
+      for (const id of new Set([...was.keys(), ...now.keys()])) {
+        const d = (was.get(id) ?? 0) - (now.get(id) ?? 0);
+        if (Math.abs(d) > 1e-9) diff.set(id, d);
+      }
+      applyDeltas(diff, 'void', { orderNo: no });
     },
-    [orders, admin, writeOrders, writeHistory]
+    [orders, admin, writeOrders, writeHistory, consumption, applyDeltas]
   );
 
   const add = useCallback((id: number) => setCart((c) => ({ ...c, [id]: Math.min((c[id] ?? 0) + 1, 99) })), []);
@@ -430,6 +604,9 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         synced: false,
         shiftAt: shift?.openedAt,
       };
+      // списываем продукты по техкартам
+      const use = new Map([...consumption(order.lines)].map(([id, a]) => [id, -a] as [number, number]));
+      applyDeltas(use, 'sale', { orderNo: order.no });
       const nextOrders = [order, ...orders].slice(0, 500);
       setOrders(nextOrders);
       save('orders', nextOrders);
@@ -439,7 +616,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       setOrderType('takeaway');
       return order;
     },
-    [orderNo, userId, orderType, cartLines, cartTotal, orders, shift]
+    [orderNo, userId, orderType, cartLines, cartTotal, orders, shift, consumption, applyDeltas]
   );
 
   const value: Ctx = {
@@ -460,6 +637,15 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     toggleDish,
     saveCategory,
     deleteCategory,
+    products,
+    moves,
+    stock,
+    lowProducts,
+    saveProduct,
+    deleteProduct,
+    receive,
+    applyCount,
+    setStock,
     user,
     login,
     logout,

@@ -56,6 +56,8 @@ function Navigator() {
       <Stack.Screen name="receipt-edit" options={{ animation: 'slide_from_bottom' }} />
       <Stack.Screen name="menu" options={{ animation: 'slide_from_right' }} />
       <Stack.Screen name="dish" options={{ animation: 'slide_from_bottom' }} />
+      <Stack.Screen name="stock" options={{ animation: 'slide_from_right' }} />
+      <Stack.Screen name="stock-count" options={{ animation: 'slide_from_right' }} />
     </Stack>
     </>
   );

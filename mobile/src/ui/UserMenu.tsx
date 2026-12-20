@@ -12,7 +12,7 @@ import { PressableScale } from './PressableScale';
 import { tint } from './parts';
 import type { Staff } from '@/data/demo';
 
-type Item = { icon: IconName; label: string; value?: string; onPress: () => void; tone?: 'danger' };
+type Item = { icon: IconName; label: string; value?: string; warn?: boolean; onPress: () => void; tone?: 'danger' };
 
 export function UserMenu({
   visible,
@@ -92,9 +92,11 @@ export function UserMenu({
                   {it.label}
                 </Txt>
                 {it.value ? (
-                  <Txt v="bold" size={13} color={colors.muted}>
-                    {it.value}
-                  </Txt>
+                  <View style={{ minWidth: 26, height: 24, paddingHorizontal: 8, borderRadius: 12, backgroundColor: it.warn ? colors.goldSoft : 'transparent', alignItems: 'center', justifyContent: 'center' }}>
+                    <Txt v="bold" size={13} color={it.warn ? colors.goldInk : colors.muted}>
+                      {it.value}
+                    </Txt>
+                  </View>
                 ) : null}
               </PressableScale>
             ))}

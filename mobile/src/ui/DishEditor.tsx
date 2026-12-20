@@ -1,100 +1,32 @@
 // Редактор блюда (для админа). На телефоне — отдельный экран, на планшете — правая часть экрана «Меню».
 // Иконка по умолчанию берётся из категории; владелец может выбрать другую или поставить фото.
 import React, { useEffect, useRef, useState } from 'react';
-import { View, TextInput, Image, ActivityIndicator, useWindowDimensions } from 'react-native';
+import { View, Image, ActivityIndicator, useWindowDimensions } from 'react-native';
 import Animated from 'react-native-reanimated';
-import { colors, fonts, money, shadow } from '@/theme/tokens';
+import { colors, money, shadow } from '@/theme/tokens';
 import { motion } from '@/theme/motion';
 import { useApp } from '@/state/app';
 import { dropPhoto, pickPhoto } from '@/lib/photos';
 import { haptic } from '@/lib/haptics';
 import { Txt } from './Txt';
-import { Icon, foodIcons, type IconName } from './Icon';
+import { Icon, type IconName } from './Icon';
 import { Button } from './Button';
 import { MoneyInput } from './MoneyInput';
 import { PressableScale } from './PressableScale';
 import { Switch } from './Switch';
 import { tint } from './parts';
-
-export function Field({ label, value, onChange, placeholder, error }: { label: string; value: string; onChange: (v: string) => void; placeholder?: string; error?: boolean }) {
-  const [focus, setFocus] = useState(false);
-  return (
-    <View style={{ gap: 6 }}>
-      <Txt v="bold" size={14}>
-        {label}
-      </Txt>
-      <TextInput
-        value={value}
-        onChangeText={onChange}
-        placeholder={placeholder}
-        placeholderTextColor={colors.pinEmpty}
-        accessibilityLabel={label}
-        onFocus={() => setFocus(true)}
-        onBlur={() => setFocus(false)}
-        maxLength={40}
-        style={{
-          height: 50,
-          borderRadius: 14,
-          borderWidth: focus || error ? 2 : 1,
-          borderColor: error ? colors.red : focus ? colors.ink : colors.field,
-          backgroundColor: colors.card,
-          paddingHorizontal: 14,
-          fontFamily: fonts.semibold,
-          fontSize: 16,
-          color: colors.ink,
-        }}
-      />
-    </View>
-  );
-}
-
-export function Section({ title, hint, children }: { title: string; hint?: string; children: React.ReactNode }) {
-  return (
-    <View style={[{ backgroundColor: colors.card, borderRadius: 20, borderWidth: 1, borderColor: colors.line, padding: 14, gap: 12 }, shadow.card()]}>
-      <View style={{ gap: 2 }}>
-        <Txt v="heavy" size={15}>
-          {title}
-        </Txt>
-        {hint ? (
-          <Txt size={12} color={colors.muted}>
-            {hint}
-          </Txt>
-        ) : null}
-      </View>
-      {children}
-    </View>
-  );
-}
-
-// Сетка иконок для выбора
-export function IconGrid({ value, onChange, tintName }: { value: IconName; onChange: (i: IconName) => void; tintName: Parameters<typeof tint>[0] }) {
-  const c = tint(tintName);
-  return (
-    <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
-      {foodIcons.map((i) => {
-        const on = i === value;
-        return (
-          <PressableScale
-            key={i}
-            onPress={() => onChange(i)}
-            scaleTo={0.9}
-            accessibilityRole="radio"
-            accessibilityState={{ checked: on }}
-            accessibilityLabel={i}
-            style={{ width: 46, height: 46, borderRadius: 14, borderWidth: 2, borderColor: on ? colors.coral : 'transparent', backgroundColor: on ? c.bg : colors.well, alignItems: 'center', justifyContent: 'center' }}
-          >
-            <Icon name={i} size={22} color={on ? c.fg : colors.muted} stroke={1.9} />
-          </PressableScale>
-        );
-      })}
-    </View>
-  );
-}
+import { Field, IconGrid, Section } from './form';
+import { Sheet } from './Sheet';
+import { QtyInput } from './QtyInput';
+import { ProductPicker } from './stock';
+import type { RecipeLine } from '@/data/demo';
+import { fmtQty, recipeFactor, recipeUnit } from '@/lib/units';
 
 export function DishEditor({ id, defaultCat, onDone }: { id?: number; defaultCat?: string; onDone: () => void }) {
-  const { t, name, menu, categories, saveDish, deleteDish } = useApp();
+  const { t, name, menu, categories, products, saveDish, deleteDish } = useApp();
   const { width } = useWindowDimensions();
-  const photoBasis = width < 400 ? '100%' : '40%'; // на узком телефоне кнопки фото друг под другом
+  const narrow = width < 400; // на узком телефоне кнопки фото и поля техкарты — в столбик
+  const photoBasis = narrow ? '100%' : '40%';
   const old = id != null ? menu.find((m) => m.id === id) : undefined;
   const firstCat = old?.cat ?? defaultCat ?? categories[0]?.id ?? '';
 
@@ -106,6 +38,8 @@ export function DishEditor({ id, defaultCat, onDone }: { id?: number; defaultCat
   const [iconChosen, setIconChosen] = useState(!!old); // пока не выбрали сами — иконка следует за категорией
   const [photo, setPhoto] = useState<string | undefined>(old?.photo);
   const [inSale, setInSale] = useState(!old?.hidden);
+  const [recipe, setRecipe] = useState<RecipeLine[]>(old?.recipe ?? []);
+  const [picking, setPicking] = useState(false); // выбор продукта для техкарты
   const [tried, setTried] = useState(false); // нажимали «Сохранить» — показываем ошибки
   const [armed, setArmed] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -159,7 +93,8 @@ export function DishEditor({ id, defaultCat, onDone }: { id?: number; defaultCat
     saved.current = true;
     // выбранные, но не оставленные фото удаляем
     for (const p of picked.current) if (p !== photo) dropPhoto(p);
-    saveDish({ id, cat, name: { uz, ru }, price: price ?? 0, icon, tint: tn, photo, hidden: !inSale });
+    const rec = recipe.filter((r) => r.amount > 0 && products.some((p) => p.id === r.productId));
+    saveDish({ id, cat, name: { uz, ru }, price: price ?? 0, icon, tint: tn, photo, hidden: !inSale, recipe: rec.length ? rec : undefined });
     haptic.success();
     onDone();
   };
@@ -271,6 +206,76 @@ export function DishEditor({ id, defaultCat, onDone }: { id?: number; defaultCat
           </Txt>
         ) : null}
       </Section>
+
+      <Section title={t('rec.title')} hint={t('rec.hint')}>
+        {recipe.length === 0 ? (
+          <Txt size={13} color={colors.muted}>
+            {t('rec.empty')}
+          </Txt>
+        ) : (
+          recipe.map((r) => {
+            const p = products.find((x) => x.id === r.productId);
+            if (!p) return null;
+            const f = recipeFactor(p.unit);
+            const input = (
+              <QtyInput
+                value={r.amount ? Math.round(r.amount * f * 10) / 10 : null}
+                onChange={(v) => setRecipe((list) => list.map((x) => (x.productId === r.productId ? { ...x, amount: (v ?? 0) / f } : x)))}
+                unit={recipeUnit(p.unit, t)}
+                label={name(p)}
+                decimals={p.unit !== 'pcs'}
+                height={46}
+                size={16}
+              />
+            );
+            return (
+              <View key={r.productId} style={{ gap: 6, paddingBottom: 4 }}>
+                <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+                  <View style={{ flex: 1, minWidth: 0 }}>
+                    <Txt v="bold" size={15} numberOfLines={2}>
+                      {name(p)}
+                    </Txt>
+                    <Txt size={12} color={colors.muted}>
+                      {t('rec.inStock', { v: fmtQty(p.qty, p.unit, t) })}
+                    </Txt>
+                  </View>
+                  {narrow ? null : <View style={{ width: 128 }}>{input}</View>}
+                  <PressableScale
+                    onPress={() => setRecipe((list) => list.filter((x) => x.productId !== r.productId))}
+                    accessibilityLabel={`${t('pos.removeOne')}: ${name(p)}`}
+                    style={{ width: 40, height: 40, borderRadius: 12, alignItems: 'center', justifyContent: 'center' }}
+                  >
+                    <Icon name="close" size={18} color={colors.muted} stroke={2.4} />
+                  </PressableScale>
+                </View>
+                {narrow ? input : null}
+              </View>
+            );
+          })
+        )}
+        <PressableScale
+          onPress={() => setPicking(true)}
+          scaleTo={0.98}
+          style={{ height: 46, borderRadius: 14, borderWidth: 2, borderStyle: 'dashed', borderColor: colors.field, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8 }}
+        >
+          <Icon name="plus" size={18} stroke={2.4} />
+          <Txt v="bold" size={15}>
+            {t('rec.add')}
+          </Txt>
+        </PressableScale>
+      </Section>
+
+      <Sheet open={picking} onClose={() => setPicking(false)} title={t('st.choose')} closeLabel={t('pin.cancel')}>
+        {() => (
+          <ProductPicker
+            exclude={recipe.map((r) => r.productId)}
+            onPick={(p) => {
+              setRecipe((list) => [...list, { productId: p.id, amount: p.unit === 'pcs' ? 1 : 0 }]);
+              setPicking(false);
+            }}
+          />
+        )}
+      </Sheet>
 
       <View style={[{ backgroundColor: inSale ? colors.greenSoft : colors.card, borderRadius: 18, borderWidth: inSale ? 0 : 1, borderColor: colors.line, paddingHorizontal: 14, minHeight: 56, flexDirection: 'row', alignItems: 'center', gap: 12 }]}>
         <Txt v="bold" size={15} color={inSale ? colors.greenInk : colors.ink} style={{ flex: 1 }}>

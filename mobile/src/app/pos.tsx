@@ -79,7 +79,7 @@ function Tile({ item, qty, width, onAdd, onRemove, label, removeLabel }: { item:
 }
 
 export default function PosScreen() {
-  const { t, lang, name, menu, categories, user, shift, summary, cart, add, dec, cartCount, cartTotal, cartLines, orderNo, clearCart, orderType, setOrderType, logout } = useApp();
+  const { t, lang, name, menu, categories, lowProducts, user, shift, summary, cart, add, dec, cartCount, cartTotal, cartLines, orderNo, clearCart, orderType, setOrderType, logout } = useApp();
   const { width } = useWindowDimensions();
   const insets = useSafeAreaInsets();
   const [cat, setCat] = useState<string>('all');
@@ -130,6 +130,7 @@ export default function PosScreen() {
       subtitle={`${t(`role.${user.role}`)} · ${t('pos.since', { time: since, name: name(user) })}`}
       items={[
         { icon: 'menu', label: t('menu.menu'), value: String(menu.length), onPress: () => router.push('/menu') },
+        { icon: 'box', label: t('menu.stock'), value: lowProducts.length ? String(lowProducts.length) : undefined, warn: lowProducts.length > 0, onPress: () => router.push('/stock') },
         { icon: 'receipt', label: t('menu.receipts'), value: String(summary?.orders.length ?? 0), onPress: () => router.push('/receipts') },
         { icon: 'lock', label: t('menu.close'), onPress: () => router.push('/shift-close'), tone: 'danger' },
         {

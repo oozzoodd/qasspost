@@ -41,6 +41,12 @@
           "photosPermission": "Qasso uses your photos to show dishes in the menu.",
           "cameraPermission": "Qasso uses the camera to take photos of dishes for the menu."
         }
+      ],
+      [
+        "expo-notifications",
+        {
+          "color": "#FF6A45"
+        }
       ]
     ],
     "scheme": "qasso",

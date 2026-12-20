@@ -16,7 +16,14 @@ export type MenuItem = {
   tint: Tint;
   photo?: string; // фото блюда (если есть — на кассе показывается вместо иконки)
   hidden?: boolean; // в стоп-листе: на кассе не показывается
+  recipe?: RecipeLine[]; // техкарта: что списывается со склада при продаже одной порции
 };
+
+// Склад. unit: pcs — штуки, kg — килограммы, l — литры. qty и min — в этих же единицах.
+export type Unit = 'pcs' | 'kg' | 'l';
+export type Product = { id: number; name: Record<Lang, string>; unit: Unit; qty: number; min: number };
+// amount — сколько продукта уходит на одну порцию (в единицах продукта: 0.12 кг = 120 г)
+export type RecipeLine = { productId: number; amount: number };
 export type Staff = { id: number; name: Record<Lang, string>; initials: Record<Lang, string>; pin: string; role: 'cashier' | 'admin' | 'owner'; tint: Tint };
 
 export const venue = { name: 'Burger Point', address: { ru: 'Чиланзар, 9 квартал', uz: 'Chilonzor, 9-kvartal' } };
@@ -55,3 +62,46 @@ export const staff: Staff[] = [
   { id: 3, name: { ru: 'Тимур', uz: 'Temur' }, initials: { ru: 'ТМ', uz: 'TM' }, pin: '3333', role: 'cashier', tint: 'snack' },
   { id: 4, name: { ru: 'Мадина', uz: 'Madina' }, initials: { ru: 'МД', uz: 'MD' }, pin: '4444', role: 'admin', tint: 'burger' },
 ];
+
+// Стартовый склад — для демо. Владелец потом заводит свои продукты.
+export const demoProducts: Product[] = [
+  { id: 1, name: { ru: 'Лаваш', uz: 'Lavash' }, unit: 'pcs', qty: 120, min: 40 },
+  { id: 2, name: { ru: 'Булочка для бургера', uz: 'Burger bulochkasi' }, unit: 'pcs', qty: 6, min: 20 },
+  { id: 3, name: { ru: 'Курица (филе)', uz: 'Tovuq filesi' }, unit: 'kg', qty: 4.2, min: 5 },
+  { id: 4, name: { ru: 'Сыр моцарелла', uz: "Motsarella pishlog'i" }, unit: 'kg', qty: 0, min: 2 },
+  { id: 5, name: { ru: 'Картофель фри', uz: 'Kartoshka fri' }, unit: 'kg', qty: 1.8, min: 4 },
+  { id: 6, name: { ru: 'Помидоры', uz: 'Pomidor' }, unit: 'kg', qty: 7.5, min: 3 },
+  { id: 7, name: { ru: 'Огурцы', uz: 'Bodring' }, unit: 'kg', qty: 5.1, min: 2 },
+  { id: 8, name: { ru: 'Говяжий фарш', uz: "Mol go'shti qiymasi" }, unit: 'kg', qty: 6, min: 3 },
+  { id: 9, name: { ru: 'Соус чесночный', uz: 'Sarimsoqli sous' }, unit: 'l', qty: 2.1, min: 1 },
+  { id: 10, name: { ru: 'Кола 0,5 л', uz: 'Kola 0,5 l' }, unit: 'pcs', qty: 48, min: 12 },
+];
+
+// Техкарты стартового меню (по id блюда)
+export const demoRecipes: Record<number, RecipeLine[]> = {
+  1: [
+    { productId: 1, amount: 1 },
+    { productId: 3, amount: 0.12 },
+    { productId: 6, amount: 0.04 },
+    { productId: 7, amount: 0.03 },
+    { productId: 9, amount: 0.025 },
+  ],
+  2: [
+    { productId: 1, amount: 1 },
+    { productId: 3, amount: 0.12 },
+    { productId: 4, amount: 0.04 },
+    { productId: 9, amount: 0.025 },
+  ],
+  4: [
+    { productId: 2, amount: 1 },
+    { productId: 8, amount: 0.15 },
+    { productId: 6, amount: 0.03 },
+  ],
+  5: [
+    { productId: 2, amount: 1 },
+    { productId: 8, amount: 0.15 },
+    { productId: 4, amount: 0.03 },
+  ],
+  7: [{ productId: 5, amount: 0.15 }],
+  10: [{ productId: 10, amount: 1 }],
+};
