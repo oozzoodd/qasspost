@@ -24,7 +24,8 @@ export type Unit = 'pcs' | 'kg' | 'l';
 export type Product = { id: number; name: Record<Lang, string>; unit: Unit; qty: number; min: number };
 // amount — сколько продукта уходит на одну порцию (в единицах продукта: 0.12 кг = 120 г)
 export type RecipeLine = { productId: number; amount: number };
-export type Staff = { id: number; name: Record<Lang, string>; initials: Record<Lang, string>; pin: string; role: 'cashier' | 'admin' | 'owner'; tint: Tint };
+// pin — только у демо-сотрудников; у настоящих с сервера приходит pinHash (для входа без интернета)
+export type Staff = { id: number; name: Record<Lang, string>; initials: Record<Lang, string>; pin?: string; pinHash?: string | null; role: 'cashier' | 'admin' | 'owner'; tint: Tint };
 
 export const venue = { name: 'Burger Point', address: { ru: 'Чиланзар, 9 квартал', uz: 'Chilonzor, 9-kvartal' } };
 

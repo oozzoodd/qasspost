@@ -10,7 +10,6 @@ import Animated from 'react-native-reanimated';
 import { colors, money, shadow } from '@/theme/tokens';
 import { motion } from '@/theme/motion';
 import { useApp, type Order } from '@/state/app';
-import { staff as staffList } from '@/data/demo';
 import { Txt } from '@/ui/Txt';
 import { Icon, type IconName } from '@/ui/Icon';
 import { PressableScale } from '@/ui/PressableScale';
@@ -26,7 +25,7 @@ const hm = (ts: number) => {
 type Filter = 'all' | 'cash' | 'card' | 'qr' | 'deleted';
 
 export default function ReceiptsScreen() {
-  const { t, name, lineName, user, shift, summary, admin, adminLogout, deleteOrder } = useApp();
+  const { t, name, lineName, user, shift, summary, admin, adminLogout, deleteOrder, staff: staffList } = useApp();
   const { width } = useWindowDimensions();
   const insets = useSafeAreaInsets();
   const compact = width < 360;

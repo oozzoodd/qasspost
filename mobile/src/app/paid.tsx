@@ -17,7 +17,6 @@ import Animated, {
 import { colors, money, shadow } from '@/theme/tokens';
 import { motion } from '@/theme/motion';
 import { useApp, type PayMethod } from '@/state/app';
-import { staff, venue } from '@/data/demo';
 import { Txt } from '@/ui/Txt';
 import { Button } from '@/ui/Button';
 import { Icon } from '@/ui/Icon';
@@ -102,7 +101,7 @@ function Zigzag({ width, color }: { width: number; color: string }) {
 }
 
 export default function PaidScreen() {
-  const { t, lastOrder, name, lineName } = useApp();
+  const { t, lastOrder, name, lineName, staff, venueName } = useApp();
   const { width } = useWindowDimensions();
   const wide = width >= 900;
   const order = lastOrder;
@@ -158,7 +157,7 @@ export default function PaidScreen() {
         <Animated.View entering={motion.enter(240)} onLayout={(e) => setRw(Math.round(e.nativeEvent.layout.width))} style={[{ marginTop: 16, width: '100%' }, shadow.card()]}>
           <View style={{ backgroundColor: colors.card, borderTopLeftRadius: 20, borderTopRightRadius: 20, padding: 20, paddingBottom: 12 }}>
             <Txt v="heavy" size={16} style={{ textAlign: 'center' }}>
-              {venue.name}
+              {venueName}
             </Txt>
             <Txt size={12} color={colors.muted} style={{ textAlign: 'center', marginTop: 2 }}>
               {when} · {t('paid.cashier', { name: cashier })}

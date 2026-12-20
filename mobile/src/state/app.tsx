@@ -1,9 +1,11 @@
 // Общее состояние приложения: язык, кассир, смена, текущий заказ и сохранённые заказы.
 // Всё важное сразу записывается на устройство, поэтому касса работает и без интернета.
-import React, { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react';
+import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { load, save } from '@/lib/storage';
 import { strings, type Lang, type StrKey } from '@/i18n/strings';
-import { demoCategories, demoMenu, demoProducts, demoRecipes, staff as staffList, type Category, type MenuItem, type Product, type Staff } from '@/data/demo';
+import { demoCategories, demoMenu, demoProducts, demoRecipes, staff as demoStaff, venue as demoVenue, type Category, type MenuItem, type Product, type Staff } from '@/data/demo';
+import { api, ApiError, type LoginRes } from '@/lib/api';
+import { checkPin, fetchDevice, issueOf, pinMatchesLocal, staffFromDevice, whoseServerPin, type AccountIssue, type Session } from './account';
 import { notifyNow, remindCount } from '@/lib/notify';
 import { dropPhoto } from '@/lib/photos';
 import { applyTheme, type ThemeName } from '@/theme/tokens';
@@ -54,6 +56,7 @@ export type StockPeriod = 'day' | 'week' | 'month';
 export type StockSettings = { period: StockPeriod; lastCount: number | null; notify: boolean };
 
 const round3 = (n: number) => Math.round(n * 1000) / 1000;
+const isAdmin = (s: Staff) => s.role === 'admin' || s.role === 'owner';
 
 // Следующий пересчёт: через выбранный период после прошлого, в 9:00
 export function nextCountDate(st: StockSettings): Date | null {
@@ -119,8 +122,21 @@ type Ctx = {
   applyCount: (actual: Record<number, number>) => void;
   setStock: (patch: Partial<StockSettings>) => void;
 
+  // Аккаунт: касса подключена к аккаунту владельца (cloud) или работает в демо-режиме
+  mode: 'cloud' | 'demo' | null;
+  session: Session | null;
+  accountIssue: AccountIssue;
+  online: boolean | null; // null — ещё не проверяли
+  venueName: string;
+  staff: Staff[];
+  connect: (login: string, password: string) => Promise<void>;
+  register: (p: { name: string; venueName: string; phone: string; password: string; pin: string }) => Promise<void>;
+  startDemo: () => void;
+  disconnect: () => void;
+  refreshAccount: () => Promise<void>;
+
   user: Staff | null;
-  login: (pin: string) => Staff | null;
+  login: (staffId: number, pin: string) => Promise<boolean>;
   logout: () => void;
 
   shift: Shift | null;
@@ -130,7 +146,7 @@ type Ctx = {
 
   // Права админа на время работы с чеками (вход по PIN админа, не сохраняется)
   admin: Staff | null;
-  adminLogin: (pin: string) => Staff | null;
+  adminLogin: (pin: string) => Promise<Staff | null>;
   adminLogout: () => void;
   deleteOrder: (no: number) => void;
   editOrder: (no: number, lines: OrderLine[], parts: PayPart[]) => void;
@@ -172,10 +188,20 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   const [moves, setMoves] = useState<StockMove[]>([]);
   const [stock, setStockState] = useState<StockSettings>({ period: 'week', lastCount: null, notify: true });
   const [adminId, setAdminId] = useState<number | null>(null);
+  const [session, setSession] = useState<Session | null>(null);
+  const [demo, setDemo] = useState(false);
+  const [cloudStaff, setCloudStaff] = useState<Staff[]>([]);
+  const [accountIssue, setAccountIssue] = useState<AccountIssue>(null);
+  const [online, setOnline] = useState<boolean | null>(null);
+  const sessionRef = useRef<Session | null>(null); // свежая сессия для асинхронных запросов
 
   // Загружаем сохранённое с устройства при запуске
   useEffect(() => {
     (async () => {
+      const [ses, dm, cs] = await Promise.all([load<Session | null>('session', null), load<boolean | null>('demo', null), load<Staff[]>('staff', [])]);
+      sessionRef.current = ses;
+      setSession(ses);
+      setCloudStaff(cs);
       const [l, th, ob, u, s, n, o, h, m, c, pr, mv, st, seeded] = await Promise.all([
         load<Lang | null>('lang', null),
         load<ThemeName>('theme', 'light'),
@@ -196,6 +222,8 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       applyTheme(th);
       setThemeState(th);
       setOnboarded(ob || !!l);
+      // Касса из прошлых версий (до входа по аккаунту) продолжает работать в демо-режиме
+      setDemo(dm ?? (!ses && (ob || !!l)));
       setUserId(u);
       setShift(s);
       setOrderNo(n);
@@ -318,31 +346,166 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     [categories, menu, writeCats]
   );
 
-  const user = useMemo(() => staffList.find((s) => s.id === userId) ?? null, [userId]);
-  const login = useCallback((pin: string) => {
-    const found = staffList.find((s) => s.pin === pin) ?? null;
-    if (found) {
-      setUserId(found.id);
-      save('user', found.id);
-    }
-    return found;
+  // ---------- Аккаунт ----------
+  const mode: Ctx['mode'] = session ? 'cloud' : demo ? 'demo' : null;
+  const staffList = session ? cloudStaff : demoStaff;
+  const venueName = session ? session.venue.name : demoVenue.name;
+
+  const writeSession = useCallback((s: Session | null) => {
+    sessionRef.current = s;
+    setSession(s);
+    save('session', s);
   }, []);
+
+  // Свежие данные с сервера: точка, сотрудники, состояние подписки. Раз в сутки продлеваем вход.
+  const refreshAccount = useCallback(async () => {
+    const s = sessionRef.current;
+    if (!s) return;
+    try {
+      const d = await fetchDevice(s.token);
+      let token = s.token;
+      let refreshedAt = s.refreshedAt;
+      if (Date.now() - s.refreshedAt > 24 * 3600 * 1000) {
+        token = (await api<{ token: string }>('/auth/refresh', { method: 'POST', token: s.token })).token;
+        refreshedAt = Date.now();
+      }
+      if (sessionRef.current?.token !== s.token) return; // пока ждали ответа, кассу отключили
+      writeSession({ token, account: d.account, venue: d.venue, refreshedAt });
+      const list = staffFromDevice(d);
+      setCloudStaff(list);
+      save('staff', list);
+      setAccountIssue(null);
+      setOnline(true);
+    } catch (e) {
+      if (e instanceof ApiError && e.offline) return setOnline(false);
+      setOnline(true);
+      const issue = issueOf(e);
+      if (issue) setAccountIssue(issue);
+    }
+  }, [writeSession]);
+
+  useEffect(() => {
+    if (hydrated && session) refreshAccount();
+    // только при запуске и после подключения кассы
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [hydrated, session?.venue.id]);
+
+  // Касса подключается к аккаунту: демо-чеки, смена и движения склада не должны попасть в отчёты владельца
+  const link = useCallback(
+    async (token: string) => {
+      const d = await fetchDevice(token);
+      const list = staffFromDevice(d);
+      setCloudStaff(list);
+      save('staff', list);
+      writeSession({ token, account: d.account, venue: d.venue, refreshedAt: Date.now() });
+      setDemo(false);
+      save('demo', false);
+      setAccountIssue(null);
+      setOnline(true);
+      setUserId(null);
+      save('user', null);
+      setAdminId(null);
+      setCart({});
+      save('staffToken', null);
+      // та же точка (вошли заново) — смена и неотправленные чеки остаются на месте
+      const prev = await load<number | null>('dataOf', null);
+      save('dataOf', d.venue.id);
+      if (prev === d.venue.id) return;
+      setShift(null);
+      save('shift', null);
+      setOrders([]);
+      save('orders', []);
+      setHistory([]);
+      save('history', []);
+      setMoves([]);
+      save('moves', []);
+    },
+    [writeSession]
+  );
+
+  const connect = useCallback(
+    async (loginValue: string, password: string) => {
+      const r = await api<LoginRes>('/auth/login', { method: 'POST', body: { login: loginValue, password } });
+      await link(r.token);
+    },
+    [link]
+  );
+  const register = useCallback(
+    async (p: { name: string; venueName: string; phone: string; password: string; pin: string }) => {
+      const r = await api<{ token: string }>('/auth/register', { method: 'POST', body: p });
+      await link(r.token);
+    },
+    [link]
+  );
+  const startDemo = useCallback(() => {
+    setDemo(true);
+    save('demo', true);
+  }, []);
+  // Отключить кассу от аккаунта (например, отдать телефон другой точке)
+  const disconnect = useCallback(() => {
+    writeSession(null);
+    setCloudStaff([]);
+    save('staff', null);
+    setDemo(false);
+    save('demo', false);
+    setUserId(null);
+    save('user', null);
+    setAdminId(null);
+    setShift(null);
+    save('shift', null);
+    setCart({});
+    save('staffToken', null);
+    setAccountIssue(null);
+  }, [writeSession]);
+
+  const user = useMemo(() => staffList.find((s) => s.id === userId) ?? null, [staffList, userId]);
+  const login = useCallback(
+    async (staffId: number, pin: string) => {
+      const s = staffList.find((x) => x.id === staffId);
+      if (!s) return false;
+      const r = await checkPin(s, pin, sessionRef.current);
+      if (r.serverSaysNo) refreshAccount(); // PIN могли поменять в веб-версии — обновим список
+      if (!r.ok) return false;
+      setUserId(s.id);
+      save('user', s.id);
+      // токен сотрудника пригодится для отправки его чеков на сервер
+      save('staffToken', r.token ? { staffId: s.id, token: r.token } : null);
+      return true;
+    },
+    [staffList, refreshAccount]
+  );
   const logout = useCallback(() => {
     setUserId(null);
     setAdminId(null);
     save('user', null);
+    save('staffToken', null);
   }, []);
 
-  // Если на смене сам админ — права у него уже есть. Иначе нужен PIN админа.
+  // Если на смене сам админ или владелец — права у него уже есть. Иначе нужен PIN админа.
   const admin = useMemo(() => {
-    if (user?.role === 'admin') return user;
-    return staffList.find((s) => s.id === adminId && s.role === 'admin') ?? null;
-  }, [user, adminId]);
-  const adminLogin = useCallback((pin: string) => {
-    const found = staffList.find((s) => s.pin === pin && s.role === 'admin') ?? null;
-    if (found) setAdminId(found.id);
-    return found;
-  }, []);
+    if (user && isAdmin(user)) return user;
+    return staffList.find((s) => s.id === adminId && isAdmin(s)) ?? null;
+  }, [user, adminId, staffList]);
+  // PIN админа: с интернетом проверяет сервер (быстро), без интернета — само устройство
+  const adminLogin = useCallback(
+    async (pin: string) => {
+      const ses = sessionRef.current;
+      const serverId = ses ? await whoseServerPin(pin, ses) : undefined;
+      if (serverId !== undefined) {
+        const s = staffList.find((x) => x.id === serverId && isAdmin(x)) ?? null;
+        if (s) setAdminId(s.id);
+        return s;
+      }
+      for (const s of staffList.filter(isAdmin)) {
+        if (await pinMatchesLocal(s, pin)) {
+          setAdminId(s.id);
+          return s;
+        }
+      }
+      return null;
+    },
+    [staffList]
+  );
   const adminLogout = useCallback(() => setAdminId(null), []);
 
   const openShift = useCallback(
@@ -646,6 +809,17 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     receive,
     applyCount,
     setStock,
+    mode,
+    session,
+    accountIssue,
+    online,
+    venueName,
+    staff: staffList,
+    connect,
+    register,
+    startDemo,
+    disconnect,
+    refreshAccount,
     user,
     login,
     logout,

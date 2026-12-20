@@ -18,6 +18,7 @@ import { NetPill, tint } from '@/ui/parts';
 import { PressableScale } from '@/ui/PressableScale';
 import { OrderLines, ClearButton } from '@/ui/order';
 import { UserMenu } from '@/ui/UserMenu';
+import { confirmAsk } from '@/lib/confirm';
 
 const pad = (n: number) => String(n).padStart(2, '0');
 
@@ -81,7 +82,7 @@ const Tile = React.memo(function Tile({ item, qty, width, onAdd, onRemove, label
 });
 
 export default function PosScreen() {
-  const { t, lang, name, menu, categories, lowProducts, user, shift, summary, cart, add, dec, cartCount, cartTotal, cartLines, orderNo, clearCart, orderType, setOrderType, logout } = useApp();
+  const { t, lang, name, menu, categories, lowProducts, user, shift, summary, cart, add, dec, cartCount, cartTotal, cartLines, orderNo, clearCart, orderType, setOrderType, logout, mode, disconnect, online } = useApp();
   const { width } = useWindowDimensions();
   const insets = useSafeAreaInsets();
   const [cat, setCat] = useState<string>('all');
@@ -145,6 +146,23 @@ export default function PosScreen() {
             router.replace('/login');
           },
         },
+        // Демо → подключить настоящий аккаунт. Отключить кассу от аккаунта может только владелец.
+        ...(mode === 'demo'
+          ? [{ icon: 'link' as const, label: t('acc.connect'), onPress: () => router.push('/connect') }]
+          : user.role === 'owner'
+            ? [
+                {
+                  icon: 'logout' as const,
+                  label: t('acc.disconnect'),
+                  tone: 'danger' as const,
+                  onPress: () =>
+                    confirmAsk(t('acc.disconnectAsk'), t('acc.disconnect'), t('acc.cancel'), () => {
+                      disconnect();
+                      router.replace('/');
+                    }),
+                },
+              ]
+            : []),
       ]}
     />
   );
@@ -182,7 +200,7 @@ export default function PosScreen() {
           {t('pos.since', { time: since, name: name(user) })}
         </Txt>
       </View>
-      {wide ? searchBox : <NetPill online label={t('online')} />}
+      {wide ? searchBox : <NetPill online={online !== false} label={t(online === false ? 'offline' : 'online')} />}
       <PressableScale
         onPress={() => setUserMenu(true)}
         accessibilityLabel={name(user)}

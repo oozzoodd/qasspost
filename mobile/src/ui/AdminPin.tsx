@@ -39,8 +39,8 @@ function PinSheet({ onClose, onSuccess }: Omit<Props, "visible">) {
   const [state, setState] = useState<"idle" | "error" | "ok">("idle");
   const busy = useRef(false);
 
-  const submit = (code: string) => {
-    if (adminLogin(code)) {
+  const submit = async (code: string) => {
+    if (await adminLogin(code)) {
       setState("ok");
       haptic.success();
       setTimeout(() => {

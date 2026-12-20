@@ -2,7 +2,7 @@ const express = require('express');
 const bcrypt = require('bcryptjs');
 const jwt = require('jsonwebtoken');
 const pool = require('../db/pool');
-const { requireAuth, JWT_SECRET } = require('../middleware/auth');
+const { requireAuth, requireRole, JWT_SECRET } = require('../middleware/auth');
 const { isValidPin, isPinHash, hashPin, findByPin } = require('../utils/pin');
 const { normalizePhone } = require('../utils/phone');
 const { TRIAL_DAYS, featuresOf } = require('../config/plans');
@@ -145,6 +145,39 @@ router.get('/me', requireAuth, async (req, res) => {
     features: [...req.features],
     readOnly: Boolean(req.user.ro),
   });
+});
+
+// ─────────────────────────────────────────────────────────
+// GET /auth/device
+// Мобильное приложение Qasso: точка и сотрудники для экрана «Кто на смене?».
+// Отдаём и хеши PIN — касса должна пускать сотрудников и без интернета.
+// Только по токену владельца (им касса подключается к аккаунту).
+// ─────────────────────────────────────────────────────────
+router.get('/device', requireAuth, requireRole('owner'), async (req, res) => {
+  const { accountId, venueId } = req.user;
+  const accRes = await pool.query('SELECT * FROM accounts WHERE id = $1', [accountId]);
+  const venueRes = await pool.query('SELECT id, name FROM venues WHERE id = $1 AND account_id = $2', [venueId, accountId]);
+  if (!accRes.rows.length || !venueRes.rows.length) return res.status(401).json({ error: 'Аккаунт не найден' });
+  const staffRes = await pool.query(
+    'SELECT id, name, role, pin FROM staff WHERE venue_id = $1 AND active = true ORDER BY id',
+    [venueId]
+  );
+  res.json({
+    account: accountPublic(accRes.rows[0]),
+    venue: venueRes.rows[0],
+    staff: staffRes.rows.map(s => ({ id: s.id, name: s.name, role: s.role, pinHash: isPinHash(s.pin) ? s.pin : null })),
+    features: [...req.features],
+  });
+});
+
+// ─────────────────────────────────────────────────────────
+// POST /auth/refresh
+// Продлить вход владельца ещё на 30 дней: приложение вызывает это при запуске,
+// чтобы касса, которой пользуются каждый день, не разлогинивалась.
+// ─────────────────────────────────────────────────────────
+router.post('/refresh', requireAuth, requireRole('owner'), (req, res) => {
+  const { accountId, venueId, staffId, role } = req.user;
+  res.json({ token: jwt.sign({ accountId, venueId, staffId, role }, JWT_SECRET, { expiresIn: '30d' }) });
 });
 
 // ─────────────────────────────────────────────────────────

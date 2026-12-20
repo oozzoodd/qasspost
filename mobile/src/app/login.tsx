@@ -7,7 +7,7 @@ import Animated, { useAnimatedStyle, useSharedValue, withTiming } from 'react-na
 import { colors } from '@/theme/tokens';
 import { motion } from '@/theme/motion';
 import { useApp } from '@/state/app';
-import { staff as staffList, venue, type Staff } from '@/data/demo';
+import { venue as demoVenue, type Staff } from '@/data/demo';
 import { Txt } from '@/ui/Txt';
 import { Icon } from '@/ui/Icon';
 import { Keypad, NetPill, tint } from '@/ui/parts';
@@ -44,24 +44,32 @@ function Avatar({ s, selected, onPress, size, lang }: { s: Staff; selected: bool
         </View>
       </View>
       <Txt v={selected ? 'heavy' : 'semibold'} size={13} color={selected ? colors.ink : colors.muted} numberOfLines={1}>
-        {s.name[lang]}
+        {s.name[lang].split(' ')[0]}
       </Txt>
     </Pressable>
   );
 }
 
 export default function LoginScreen() {
-  const { t, lang, login, shift } = useApp();
+  const { t, lang, login, shift, staff: staffList, mode, session, venueName, accountIssue, online, refreshAccount } = useApp();
   const { width } = useWindowDimensions();
   const wide = width >= 900;
-  const [sel, setSel] = useState<Staff>(staffList[0]);
+  const [selId, setSelId] = useState<number | null>(staffList[0]?.id ?? null);
+  const sel: Staff | undefined = staffList.find((s) => s.id === selId) ?? staffList[0];
+  // в демо — адрес бургерной, у настоящей точки — имя владельца
+  const venueSub = mode === 'demo' ? demoVenue.address[lang] : (session?.account.name ?? '');
+
+  // Каждый раз на этом экране подтягиваем свежий список сотрудников (если есть интернет)
+  useEffect(() => {
+    refreshAccount();
+  }, [refreshAccount]);
   const [pin, setPin] = useState('');
   const [state, setState] = useState<'idle' | 'error' | 'ok'>('idle');
   const busy = useRef(false); // пока проверяем PIN, новые нажатия не принимаем
 
   const submit = useCallback(
-    (code: string) => {
-      if (code === sel.pin && login(code)) {
+    async (code: string) => {
+      if (sel && (await login(sel.id, code))) {
         setState('ok');
         haptic.success();
         setTimeout(() => router.replace(shift ? '/pos' : '/shift-open'), 300);
@@ -93,31 +101,62 @@ export default function LoginScreen() {
   const pinBlock = (
     <View style={{ alignItems: 'center', gap: 14 }}>
       <Txt v="semibold" size={16} color={state === 'error' ? colors.red : colors.muted} numberOfLines={1}>
-        {state === 'error' ? t('login.wrong') : t('login.enterPinName', { name: sel.name[lang] })}
+        {state === 'error' ? t('login.wrong') : sel ? t('login.enterPinName', { name: sel.name[lang] }) : ''}
       </Txt>
       <PinDots count={pin.length} state={state} />
     </View>
   );
 
+  // До 4 сотрудников — в ряд по ширине экрана, больше — ряд прокручивается вбок
+  const many = staffList.length > (wide ? 6 : 4);
   const staffRow = (size: number) => (
-    <View style={{ flexDirection: 'row', gap: wide ? 14 : 2, justifyContent: wide ? 'center' : 'space-between' }}>
+    <ScrollView
+      horizontal
+      showsHorizontalScrollIndicator={false}
+      scrollEnabled={many}
+      style={{ marginHorizontal: wide ? 0 : -20 }}
+      contentContainerStyle={{ flexGrow: 1, paddingHorizontal: wide ? 0 : 20, gap: wide || many ? 14 : 2, justifyContent: many ? 'flex-start' : wide ? 'center' : 'space-between' }}
+    >
       {staffList.map((s, i) => (
         <Animated.View key={s.id} entering={motion.enter(60 + i * 40)}>
           <Avatar
             s={s}
             size={size}
             lang={lang}
-            selected={s.id === sel.id}
+            selected={s.id === sel?.id}
             onPress={() => {
-              setSel(s);
+              setSelId(s.id);
               setPin('');
               setState('idle');
             }}
           />
         </Animated.View>
       ))}
-    </View>
+    </ScrollView>
   );
+
+  const issueBanner = accountIssue ? (
+    <Animated.View
+      entering={motion.fade()}
+      style={{ flexDirection: 'row', alignItems: 'center', gap: 10, backgroundColor: colors.goldSoft, borderRadius: 16, padding: 12, paddingLeft: 14, maxWidth: wide ? 420 : undefined }}
+    >
+      <Icon name="alert" size={20} color={colors.goldInk} />
+      <Txt v="semibold" size={14} color={colors.goldInk} style={{ flex: 1 }}>
+        {t(`acc.${accountIssue}`)}
+      </Txt>
+      {accountIssue === 'auth' ? (
+        <PressableScale
+          onPress={() => router.push('/connect')}
+          accessibilityRole="button"
+          style={{ height: 40, paddingHorizontal: 14, borderRadius: 12, backgroundColor: colors.card, alignItems: 'center', justifyContent: 'center' }}
+        >
+          <Txt v="heavy" size={14}>
+            {t('acc.relogin')}
+          </Txt>
+        </PressableScale>
+      ) : null}
+    </Animated.View>
+  ) : null;
 
   const keypad = <Keypad onKey={onKey} keyHeight={wide ? 68 : 62} eraseLabel={t('login.erase')} />;
 
@@ -153,28 +192,31 @@ export default function LoginScreen() {
           <View style={{ marginTop: 'auto', gap: 14 }}>
             <View>
               <Txt v="heavy" size={17} color={colors.onHero}>
-                {venue.name}
+                {venueName}
               </Txt>
               <Txt size={14} color={colors.heroMuted}>
-                {venue.address[lang]}
+                {venueSub}
               </Txt>
             </View>
             <View style={{ flexDirection: 'row', gap: 8, alignItems: 'center' }}>
-              <NetPill online label={t('online')} onHero />
+              <NetPill online={online !== false} label={t(online === false ? 'offline' : 'online')} onHero />
               {langChip(true)}
             </View>
           </View>
         </View>
         <SafeAreaView style={{ flex: 1, alignItems: 'center', paddingTop: 48, paddingBottom: 32 }}>
-          <Txt v="display" size={30} accessibilityRole="header">
+          {issueBanner}
+          <Txt v="display" size={30} accessibilityRole="header" style={{ marginTop: issueBanner ? 20 : 0 }}>
             {t('login.who')}
           </Txt>
           <View style={{ marginTop: 28 }}>{staffRow(76)}</View>
           <View style={{ marginTop: 32 }}>{pinBlock}</View>
           <View style={{ marginTop: 26, width: 380 }}>{keypad}</View>
-          <Txt size={13} color={colors.muted} style={{ marginTop: 'auto' }}>
-            {t('login.demo')}
-          </Txt>
+          {mode === 'demo' ? (
+            <Txt size={13} color={colors.muted} style={{ marginTop: 'auto' }}>
+              {t('login.demo')}
+            </Txt>
+          ) : null}
         </SafeAreaView>
       </View>
     );
@@ -187,24 +229,27 @@ export default function LoginScreen() {
           <Animated.Image source={icon} style={{ width: 44, height: 44 }} />
           <View style={{ flex: 1, minWidth: 0 }}>
             <Txt v="heavy" size={16} numberOfLines={1}>
-              {venue.name}
+              {venueName}
             </Txt>
             <Txt size={13} color={colors.muted} numberOfLines={1}>
-              {venue.address[lang]}
+              {venueSub}
             </Txt>
           </View>
           {langChip(false)}
         </View>
 
-        <Txt v="display" size={24} style={{ marginTop: 26 }} accessibilityRole="header">
+        {issueBanner ? <View style={{ marginTop: 18 }}>{issueBanner}</View> : null}
+        <Txt v="display" size={24} style={{ marginTop: issueBanner ? 18 : 26 }} accessibilityRole="header">
           {t('login.who')}
         </Txt>
         <View style={{ marginTop: 16 }}>{staffRow(60)}</View>
         <View style={{ marginTop: 24 }}>{pinBlock}</View>
         <View style={{ marginTop: 22 }}>{keypad}</View>
-        <Txt size={12} color={colors.muted} style={{ textAlign: 'center', marginTop: 14 }}>
-          {t('login.demo')}
-        </Txt>
+        {mode === 'demo' ? (
+          <Txt size={12} color={colors.muted} style={{ textAlign: 'center', marginTop: 14 }}>
+            {t('login.demo')}
+          </Txt>
+        ) : null}
       </ScrollView>
     </SafeAreaView>
   );

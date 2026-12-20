@@ -18,7 +18,7 @@ import { PressableScale } from '@/ui/PressableScale';
 const pad = (n: number) => String(n).padStart(2, '0');
 
 export default function ShiftOpenScreen() {
-  const { t, name, user, openShift, lang, logout } = useApp();
+  const { t, name, user, openShift, lang, logout, online } = useApp();
   const [now, setNow] = useState(new Date());
   const [cash, setCash] = useState<number | null>(200000);
   const opening = useRef(false);
@@ -52,13 +52,13 @@ export default function ShiftOpenScreen() {
           </PressableScale>
           <View style={{ flex: 1, minWidth: 0 }}>
             <Txt v="heavy" size={17} numberOfLines={1}>
-              {t(greet, { name: name(user) })}
+              {t(greet, { name: name(user).split(' ')[0] })}
             </Txt>
             <Txt size={13} color={colors.muted}>
               {t(`role.${user.role}`)}
             </Txt>
           </View>
-          <NetPill online label={t('online')} />
+          <NetPill online={online !== false} label={t(online === false ? 'offline' : 'online')} />
         </View>
 
         <Animated.View entering={motion.enter(40)} style={{ marginTop: 22, backgroundColor: colors.hero, borderRadius: 24, padding: 22, paddingBottom: 24, overflow: 'hidden' }}>
@@ -104,13 +104,13 @@ export default function ShiftOpenScreen() {
 
         <Animated.View entering={motion.enter(140)} style={[{ marginTop: 20, backgroundColor: colors.card, borderRadius: 20, borderWidth: 1, borderColor: colors.line, paddingHorizontal: 16 }, shadow.card()]}>
           <View style={{ flexDirection: 'row', alignItems: 'center', gap: 12, paddingVertical: 14 }}>
-            <View style={{ width: 36, height: 36, borderRadius: 11, backgroundColor: colors.greenSoft, alignItems: 'center', justifyContent: 'center' }}>
-              <Icon name="wifi" size={18} color={colors.greenInk} />
+            <View style={{ width: 36, height: 36, borderRadius: 11, backgroundColor: online === false ? colors.goldSoft : colors.greenSoft, alignItems: 'center', justifyContent: 'center' }}>
+              <Icon name="wifi" size={18} color={online === false ? colors.goldInk : colors.greenInk} />
             </View>
             <Txt v="semibold" size={15} style={{ flex: 1 }}>
-              {t('shift.internet')}
+              {t(online === false ? 'shift.noInternet' : 'shift.internet')}
             </Txt>
-            <Icon name="check" size={20} color={colors.green} stroke={2.6} />
+            {online === false ? null : <Icon name="check" size={20} color={colors.green} stroke={2.6} />}
           </View>
         </Animated.View>
 

@@ -153,7 +153,7 @@ export default function WelcomeScreen() {
             iconRight
             onPress={() => {
               finishOnboarding();
-              router.replace('/login');
+              router.replace('/');
             }}
           />
         </Animated.View>
