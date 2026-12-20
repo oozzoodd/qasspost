@@ -62,6 +62,7 @@ const ru = {
   'acc.connect': 'Подключить аккаунт',
   'acc.disconnect': 'Отключить кассу',
   'acc.disconnectAsk': 'Касса отключится от аккаунта, текущая смена закроется без пересчёта. Чтобы снова работать, понадобится пароль владельца.',
+  'acc.unsent': 'Ещё не отправлено на сервер: {n}. Если снова подключить кассу к этой же точке, всё отправится.',
   'acc.cancel': 'Отмена',
 
   'shift.morning': 'Доброе утро, {name}',
@@ -376,6 +377,7 @@ const uz: typeof ru = {
   'acc.connect': 'Akkauntni ulash',
   'acc.disconnect': 'Kassani uzish',
   'acc.disconnectAsk': "Kassa akkauntdan uziladi, joriy smena qayta sanoqsiz yopiladi. Qayta ishlash uchun egasining paroli kerak bo'ladi.",
+  'acc.unsent': "Serverga hali yuborilmagan: {n}. Kassa yana shu nuqtaga ulansa, hammasi yuboriladi.",
   'acc.cancel': 'Bekor qilish',
 
   'shift.morning': 'Xayrli tong, {name}',

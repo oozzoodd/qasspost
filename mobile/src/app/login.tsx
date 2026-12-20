@@ -51,7 +51,7 @@ function Avatar({ s, selected, onPress, size, lang }: { s: Staff; selected: bool
 }
 
 export default function LoginScreen() {
-  const { t, lang, login, shift, staff: staffList, mode, session, venueName, accountIssue, online, refreshAccount } = useApp();
+  const { t, lang, login, shift, staff: staffList, mode, session, venueName, accountIssue, online, netLabel, refreshAccount } = useApp();
   const { width } = useWindowDimensions();
   const wide = width >= 900;
   const [selId, setSelId] = useState<number | null>(staffList[0]?.id ?? null);
@@ -199,7 +199,7 @@ export default function LoginScreen() {
               </Txt>
             </View>
             <View style={{ flexDirection: 'row', gap: 8, alignItems: 'center' }}>
-              <NetPill online={online !== false} label={t(online === false ? 'offline' : 'online')} onHero />
+              <NetPill online={online !== false} label={netLabel} onHero />
               {langChip(true)}
             </View>
           </View>

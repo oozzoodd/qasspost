@@ -3,11 +3,10 @@ const pool = require('../db/pool');
 const { requireAuth, requireRole, requireFeature, hasFeature } = require('../middleware/auth');
 const { isValidPin, hashPin, findByPin } = require('../utils/pin');
 const { TZ_DAY_START, localToStored } = require('../utils/time');
+const { COMPLETED_ORDER_SQL, closeShiftRow } = require('../utils/shifts');
 
 const router = express.Router();
 router.use(requireAuth);
-
-const COMPLETED_ORDER_SQL = "(status IS NULL OR status = 'completed')";
 
 function normalizeMenuItemType(item) {
   return item.item_type === 'stock_item' ? 'stock_item' : 'dish';
@@ -67,74 +66,10 @@ router.post('/shift/close', async (req, res) => {
 
     const shift = shiftRes.rows[0];
     const closeTimeRes = await client.query('SELECT NOW() AS closed_at');
-    const closedAt = closeTimeRes.rows[0].closed_at;
-
-    const summaryRes = await client.query(
-      `SELECT
-         COALESCE(SUM(total), 0)::int AS total,
-         COALESCE(SUM(CASE WHEN pay_method = 'cash' AND COALESCE(cash_amount, 0) = 0 THEN total ELSE COALESCE(cash_amount, 0) END), 0)::int AS cash,
-         COALESCE(SUM(CASE WHEN pay_method = 'card' AND COALESCE(card_amount, 0) = 0 THEN total ELSE COALESCE(card_amount, 0) END), 0)::int AS card,
-         COUNT(*)::int AS orders_count
-       FROM orders
-       WHERE venue_id = $1 AND shift_id = $2
-         AND ${COMPLETED_ORDER_SQL}`,
-      [req.user.venueId, shift.id]
-    );
-    const summary = summaryRes.rows[0];
-
-    const expensesRes = await client.query(
-      `SELECT COALESCE(SUM(amount), 0)::int AS total
-       FROM cash_expenses
-       WHERE venue_id = $1 AND shift_id = $2`,
-      [req.user.venueId, shift.id]
-    );
-
-    const stockIncomeRes = await client.query(
-      `SELECT COALESCE(SUM(total_amount), 0)::int AS total
-       FROM stock_incomes
-       WHERE venue_id = $1
-         AND created_at >= $2
-         AND created_at <= $3`,
-      [req.user.venueId, shift.opened_at, closedAt]
-    );
-
-    const expensesTotal = expensesRes.rows[0].total || 0;
-    const stockIncomeTotal = stockIncomeRes.rows[0].total || 0;
-    const netProfit = summary.total - expensesTotal - stockIncomeTotal;
-    const marginPercent = summary.total > 0
-      ? Math.round((netProfit / summary.total * 100) * 100) / 100
-      : 0;
-
-    const r = await client.query(
-      `UPDATE shifts
-       SET closed_at = $1,
-           revenue = $2,
-           cash_total = $3,
-           card_total = $4,
-           orders_count = $5,
-           expenses_total = $6,
-           stock_income_total = $7,
-           net_profit = $8,
-           margin_percent = $9
-       WHERE id = $10 AND venue_id = $11
-       RETURNING *`,
-      [
-        closedAt,
-        summary.total,
-        summary.cash,
-        summary.card,
-        summary.orders_count,
-        expensesTotal,
-        stockIncomeTotal,
-        netProfit,
-        marginPercent,
-        shift.id,
-        req.user.venueId,
-      ]
-    );
+    const closed = await closeShiftRow(client, req.user.venueId, shift, closeTimeRes.rows[0].closed_at);
 
     await client.query('COMMIT');
-    res.json(r.rows[0]);
+    res.json(closed);
   } catch (err) {
     await client.query('ROLLBACK');
     console.error(err);

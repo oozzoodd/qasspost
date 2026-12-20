@@ -82,7 +82,7 @@ const Tile = React.memo(function Tile({ item, qty, width, onAdd, onRemove, label
 });
 
 export default function PosScreen() {
-  const { t, lang, name, menu, categories, lowProducts, user, shift, summary, cart, add, dec, cartCount, cartTotal, cartLines, orderNo, clearCart, orderType, setOrderType, logout, mode, disconnect, online } = useApp();
+  const { t, lang, name, menu, categories, lowProducts, user, shift, summary, cart, add, dec, cartCount, cartTotal, cartLines, orderNo, clearCart, orderType, setOrderType, logout, mode, disconnect, online, netLabel, pending } = useApp();
   const { width } = useWindowDimensions();
   const insets = useSafeAreaInsets();
   const [cat, setCat] = useState<string>('all');
@@ -156,7 +156,7 @@ export default function PosScreen() {
                   label: t('acc.disconnect'),
                   tone: 'danger' as const,
                   onPress: () =>
-                    confirmAsk(t('acc.disconnectAsk'), t('acc.disconnect'), t('acc.cancel'), () => {
+                    confirmAsk(t('acc.disconnectAsk') + (pending ? '\n\n' + t('acc.unsent', { n: pending }) : ''), t('acc.disconnect'), t('acc.cancel'), () => {
                       disconnect();
                       router.replace('/');
                     }),
@@ -200,7 +200,7 @@ export default function PosScreen() {
           {t('pos.since', { time: since, name: name(user) })}
         </Txt>
       </View>
-      {wide ? searchBox : <NetPill online={online !== false} label={t(online === false ? 'offline' : 'online')} />}
+      {wide ? searchBox : <NetPill online={online !== false} label={netLabel} />}
       <PressableScale
         onPress={() => setUserMenu(true)}
         accessibilityLabel={name(user)}

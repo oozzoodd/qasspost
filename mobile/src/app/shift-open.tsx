@@ -18,7 +18,7 @@ import { PressableScale } from '@/ui/PressableScale';
 const pad = (n: number) => String(n).padStart(2, '0');
 
 export default function ShiftOpenScreen() {
-  const { t, name, user, openShift, lang, logout, online } = useApp();
+  const { t, name, user, openShift, lang, logout, online, netLabel } = useApp();
   const [now, setNow] = useState(new Date());
   const [cash, setCash] = useState<number | null>(200000);
   const opening = useRef(false);
@@ -58,7 +58,7 @@ export default function ShiftOpenScreen() {
               {t(`role.${user.role}`)}
             </Txt>
           </View>
-          <NetPill online={online !== false} label={t(online === false ? 'offline' : 'online')} />
+          <NetPill online={online !== false} label={netLabel} />
         </View>
 
         <Animated.View entering={motion.enter(40)} style={{ marginTop: 22, backgroundColor: colors.hero, borderRadius: 24, padding: 22, paddingBottom: 24, overflow: 'hidden' }}>

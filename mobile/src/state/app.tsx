@@ -7,6 +7,7 @@ import { demoCategories, demoMenu, demoProducts, demoRecipes, staff as demoStaff
 import { api, ApiError, type LoginRes } from '@/lib/api';
 import { fetchCatalog, type Catalog } from './catalog';
 import { checkPin, fetchDevice, issueOf, pinMatchesLocal, staffFromDevice, whoseServerPin, type AccountIssue, type Session } from './account';
+import { BATCH, catOp, dishOp, isCatalogOp, newUid, orderUid, productOp, push, remapper, shiftUid, tempId, type IdMap, type NewOp, type Op } from './sync';
 import { notifyNow, remindCount } from '@/lib/notify';
 import { dropPhoto } from '@/lib/photos';
 import { applyTheme, type ThemeName } from '@/theme/tokens';
@@ -53,6 +54,7 @@ export type StockMove = {
   orderNo?: number;
   note?: string;
   synced?: boolean; // true — уже учтено на сервере; пока нет — прибавляется к остаткам с сервера
+  uid?: string; // id в очереди отправки (только на подключённой кассе)
 };
 export type StockPeriod = 'day' | 'week' | 'month';
 export type StockSettings = { period: StockPeriod; lastCount: number | null; notify: boolean };
@@ -129,6 +131,8 @@ type Ctx = {
   session: Session | null;
   accountIssue: AccountIssue;
   online: boolean | null; // null — ещё не проверяли
+  pending: number; // сколько действий ещё не отправлено на сервер
+  netLabel: string; // «Онлайн» / «Офлайн» и сколько ждёт отправки
   venueName: string;
   staff: Staff[];
   connect: (login: string, password: string) => Promise<void>;
@@ -196,27 +200,29 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   const [accountIssue, setAccountIssue] = useState<AccountIssue>(null);
   const [online, setOnline] = useState<boolean | null>(null);
   const sessionRef = useRef<Session | null>(null); // свежая сессия для асинхронных запросов
-  // Меню, категории или продукты изменили на кассе, а на сервер это ещё не ушло —
-  // тогда меню с сервера не загружаем поверх, чтобы не потерять правки
-  const [catalogDirty, setCatalogDirty] = useState(false);
-  const latest = useRef<{ menu: MenuItem[]; moves: StockMove[]; dirty: boolean }>({ menu: demoMenu, moves: [], dirty: false });
+  // Очередь отправки на сервер. Пока в ней есть правки меню или склада,
+  // меню с сервера не загружаем поверх, чтобы не потерять их.
+  const outboxRef = useRef<Op[]>([]);
+  const [pending, setPending] = useState(0);
+  const latest = useRef<{ menu: MenuItem[]; moves: StockMove[] }>({ menu: demoMenu, moves: [] });
   useEffect(() => {
-    latest.current = { menu, moves, dirty: catalogDirty };
-  }, [menu, moves, catalogDirty]);
+    latest.current = { menu, moves };
+  }, [menu, moves]);
 
   // Загружаем сохранённое с устройства при запуске
   useEffect(() => {
     (async () => {
-      const [ses, dm, cs, dirty] = await Promise.all([
+      const [ses, dm, cs, queue] = await Promise.all([
         load<Session | null>('session', null),
         load<boolean | null>('demo', null),
         load<Staff[]>('staff', []),
-        load<boolean>('catalogDirty', false),
+        load<Op[]>('outbox', []),
       ]);
       sessionRef.current = ses;
       setSession(ses);
       setCloudStaff(cs);
-      setCatalogDirty(dirty);
+      outboxRef.current = queue;
+      setPending(queue.length);
       const [l, th, ob, u, s, n, o, h, m, c, pr, mv, st, seeded] = await Promise.all([
         load<Lang | null>('lang', null),
         load<ThemeName>('theme', 'light'),
@@ -299,12 +305,24 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     [lang, menu]
   );
 
-  // Правка меню или склада на подключённой кассе
-  const markDirty = useCallback(() => {
-    if (!sessionRef.current) return;
-    setCatalogDirty(true);
-    save('catalogDirty', true);
+  // ---------- Очередь отправки ----------
+  const writeOutbox = useCallback((next: Op[]) => {
+    outboxRef.current = next;
+    setPending(next.length);
+    save('outbox', next);
   }, []);
+  const syncRef = useRef<(opts?: { pull?: boolean }) => Promise<void>>(async () => {});
+  const syncTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  // Действие на подключённой кассе: в очередь и через пару секунд — на сервер
+  const enqueue = useCallback(
+    (ops: NewOp[]) => {
+      if (!sessionRef.current || !ops.length) return;
+      writeOutbox([...outboxRef.current, ...ops.map((o) => ({ ...o, uid: o.uid ?? newUid() }) as Op)]);
+      if (syncTimer.current) clearTimeout(syncTimer.current);
+      syncTimer.current = setTimeout(() => syncRef.current(), 1500);
+    },
+    [writeOutbox]
+  );
 
   // Меню, категории и склад с сервера. fresh — другая точка: фото и движения старой не переносим.
   const applyCatalog = useCallback((c: Catalog, fresh: boolean) => {
@@ -323,78 +341,77 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     save('cats', c.categories);
     setProducts(nextProducts);
     save('products', nextProducts);
-    setCatalogDirty(false);
-    save('catalogDirty', false);
   }, []);
 
-  const writeMenu = useCallback(
-    (next: MenuItem[]) => {
-      setMenu(next);
-      save('menu', next);
-      markDirty();
-    },
-    [markDirty]
-  );
-  const writeCats = useCallback(
-    (next: Category[]) => {
-      setCategories(next);
-      save('cats', next);
-      markDirty();
-    },
-    [markDirty]
-  );
+  const writeMenu = useCallback((next: MenuItem[]) => {
+    setMenu(next);
+    save('menu', next);
+  }, []);
+  const writeCats = useCallback((next: Category[]) => {
+    setCategories(next);
+    save('cats', next);
+  }, []);
 
   const saveDish = useCallback(
     (d: Omit<MenuItem, 'id'> & { id?: number }) => {
       const old = d.id != null ? menu.find((m) => m.id === d.id) : undefined;
-      const item: MenuItem = { ...d, id: d.id ?? Math.max(0, ...menu.map((m) => m.id)) + 1 };
+      // новое блюдо на подключённой кассе получает временный id, настоящий даст сервер
+      const id = d.id ?? (sessionRef.current ? tempId(menu) : Math.max(0, ...menu.map((m) => m.id)) + 1);
+      const item: MenuItem = { ...d, id };
       if (old?.photo && old.photo !== item.photo) dropPhoto(old.photo);
       writeMenu(old ? menu.map((m) => (m.id === item.id ? item : m)) : [...menu, item]);
+      enqueue([dishOp(item)]);
       return item;
     },
-    [menu, writeMenu]
+    [menu, writeMenu, enqueue]
   );
   const deleteDish = useCallback(
     (id: number) => {
       dropPhoto(menu.find((m) => m.id === id)?.photo);
       writeMenu(menu.filter((m) => m.id !== id));
+      enqueue([{ type: 'dish.delete', id }]);
       setCart((c) => {
         const next = { ...c };
         delete next[id];
         return next;
       });
     },
-    [menu, writeMenu]
+    [menu, writeMenu, enqueue]
   );
   const toggleDish = useCallback(
     (id: number) => {
-      writeMenu(menu.map((m) => (m.id === id ? { ...m, hidden: !m.hidden } : m)));
+      const next = menu.map((m) => (m.id === id ? { ...m, hidden: !m.hidden } : m));
+      writeMenu(next);
+      const item = next.find((m) => m.id === id);
+      if (item) enqueue([dishOp(item)]);
       setCart((c) => {
         const next = { ...c };
         delete next[id]; // скрытое блюдо убираем и из текущего заказа
         return next;
       });
     },
-    [menu, writeMenu]
+    [menu, writeMenu, enqueue]
   );
   const saveCategory = useCallback(
     (c: Omit<Category, 'id'> & { id?: string }) => {
       const cat: Category = { ...c, id: c.id ?? `c${Date.now()}` };
       const exists = categories.some((x) => x.id === cat.id);
       writeCats(exists ? categories.map((x) => (x.id === cat.id ? cat : x)) : [...categories, cat]);
+      enqueue([catOp(cat)]);
       // цвет категории меняет и цвет её блюд
       if (exists) writeMenu(menu.map((m) => (m.cat === cat.id ? { ...m, tint: cat.tint } : m)));
       return cat;
     },
-    [categories, menu, writeCats, writeMenu]
+    [categories, menu, writeCats, writeMenu, enqueue]
   );
   const deleteCategory = useCallback(
     (id: string) => {
       if (menu.some((m) => m.cat === id)) return false;
       writeCats(categories.filter((x) => x.id !== id));
+      enqueue([{ type: 'cat.delete', id }]);
       return true;
     },
-    [categories, menu, writeCats]
+    [categories, menu, writeCats, enqueue]
   );
 
   // ---------- Аккаунт ----------
@@ -427,23 +444,139 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       save('staff', list);
       setAccountIssue(null);
       setOnline(true);
-      if (!latest.current.dirty) {
-        const c = await fetchCatalog(token);
-        if (sessionRef.current?.token === token && !latest.current.dirty) applyCatalog(c, false);
-      }
     } catch (e) {
       if (e instanceof ApiError && e.offline) return setOnline(false);
       setOnline(true);
       const issue = issueOf(e);
       if (issue) setAccountIssue(issue);
+      return;
     }
-  }, [writeSession, applyCatalog]);
+    // отправляем накопленное и забираем свежее меню и склад
+    await syncRef.current({ pull: true });
+  }, [writeSession]);
 
   useEffect(() => {
     if (hydrated && session) refreshAccount();
     // только при запуске и после подключения кассы
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [hydrated, session?.venue.id]);
+
+  // Сервер принял действия: убираем их из очереди, отмечаем движения и чеки отправленными,
+  // временные id новых блюд, категорий и продуктов меняем на настоящие
+  const afterPush = useCallback((acked: Op[], ids: IdMap) => {
+    const done = new Set(acked.map((o) => o.uid));
+    const rest = outboxRef.current.filter((o) => !done.has(o.uid));
+    writeOutbox(rest);
+
+    const movesDone = new Set(acked.filter((o) => o.type === 'move').map((o) => o.uid));
+    const orderOf = (o: Op) => (o.type === 'order' || o.type === 'order.cancel' || o.type === 'order.edit' ? [o.order] : []);
+    const ordersDone = new Set(acked.flatMap(orderOf));
+    const ordersLeft = new Set(rest.flatMap(orderOf));
+    const rm = remapper(ids);
+
+    setMoves((old) => {
+      if (!movesDone.size && rm.empty) return old;
+      const next = old.map((m) => ({ ...m, productId: rm.product(m.productId), ...(m.uid && movesDone.has(m.uid) ? { synced: true } : null) }));
+      save('moves', next);
+      return next;
+    });
+    setOrders((old) => {
+      if (!ordersDone.size && rm.empty) return old;
+      const next = old.map((o) => {
+        const u = orderUid(o);
+        const synced = ordersDone.has(u) && !ordersLeft.has(u) ? true : o.synced;
+        return { ...o, synced, lines: rm.empty ? o.lines : o.lines.map((l) => ({ ...l, id: rm.dish(l.id) })) };
+      });
+      save('orders', next);
+      return next;
+    });
+    if (rm.empty) return;
+    setMenu((old) => {
+      const next = rm.menu(old);
+      save('menu', next);
+      return next;
+    });
+    setCategories((old) => {
+      const next = rm.categories(old);
+      save('cats', next);
+      return next;
+    });
+    setProducts((old) => {
+      const next = rm.products(old);
+      save('products', next);
+      return next;
+    });
+    setCart((old) => Object.fromEntries(Object.entries(old).map(([id, q]) => [rm.dish(Number(id)), q])));
+  }, [writeOutbox]);
+
+  // Отправка очереди пачками и, если нужно, загрузка свежего меню и склада.
+  // Одновременно идёт только одна отправка: так остатки с сервера не смешаются с ещё не учтёнными движениями.
+  const syncing = useRef<Promise<void> | null>(null);
+  const rerun = useRef<{ pull: boolean } | null>(null);
+  const lastPull = useRef(0);
+  const syncNow = useCallback(
+    (opts: { pull?: boolean } = {}): Promise<void> => {
+      if (syncing.current) {
+        rerun.current = { pull: !!opts.pull || !!rerun.current?.pull };
+        return syncing.current;
+      }
+      const run = async (pull: boolean) => {
+        const s = sessionRef.current;
+        if (!s) return;
+        const same = () => sessionRef.current?.venue.id === s.venue.id;
+        let sentCatalog = false;
+        try {
+          while (outboxRef.current.length) {
+            const batch = outboxRef.current.slice(0, BATCH);
+            const r = await push(sessionRef.current?.token ?? s.token, batch);
+            if (!same()) return;
+            setOnline(true);
+            const ok = new Set(r.results.map((x) => x.uid));
+            for (const x of r.results) if (!x.ok) console.warn(`Сервер отклонил действие ${x.uid}: ${x.error}`);
+            const acked = batch.filter((o) => ok.has(o.uid));
+            if (acked.some(isCatalogOp)) sentCatalog = true;
+            afterPush(acked, r.ids);
+            if (r.stopped || !acked.length) break;
+          }
+          if (outboxRef.current.some(isCatalogOp)) return; // правки ещё не ушли — меню поверх не грузим
+          if (pull || sentCatalog || Date.now() - lastPull.current > 5 * 60 * 1000) {
+            const c = await fetchCatalog(sessionRef.current?.token ?? s.token);
+            if (!same() || outboxRef.current.some(isCatalogOp)) return;
+            applyCatalog(c, false);
+            lastPull.current = Date.now();
+          }
+        } catch (e) {
+          if (e instanceof ApiError && e.offline) return setOnline(false);
+          const issue = issueOf(e);
+          if (issue) setAccountIssue(issue);
+          else console.warn('Отправка на сервер не удалась', e);
+        }
+      };
+      const p = (async () => {
+        let pull = !!opts.pull;
+        for (;;) {
+          await run(pull);
+          if (!rerun.current) break;
+          pull = rerun.current.pull;
+          rerun.current = null;
+        }
+      })().finally(() => {
+        syncing.current = null;
+      });
+      syncing.current = p;
+      return p;
+    },
+    [afterPush, applyCatalog]
+  );
+  useEffect(() => {
+    syncRef.current = syncNow;
+  }, [syncNow]);
+  // Раз в минуту пробуем отправить то, что накопилось без интернета
+  useEffect(() => {
+    if (!hydrated || !session) return;
+    const timer = setInterval(() => syncRef.current(), 60 * 1000);
+    return () => clearInterval(timer);
+  }, [hydrated, session]);
 
   // Касса подключается к аккаунту: демо-чеки, смена и движения склада не должны попасть в отчёты владельца
   const link = useCallback(
@@ -466,14 +599,18 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       const prev = await load<number | null>('dataOf', null);
       save('dataOf', d.venue.id);
       const same = prev === d.venue.id;
-      if (!same || !latest.current.dirty) {
-        try {
-          applyCatalog(await fetchCatalog(token), !same);
-        } catch {
-          // меню подтянется при следующем запуске
-        }
+      if (same) {
+        // неотправленное уходит на сервер, потом подтягиваем свежее меню
+        syncRef.current({ pull: true });
+        return;
       }
-      if (same) return;
+      // другая точка: очередь старой точки сюда не относится
+      writeOutbox([]);
+      try {
+        applyCatalog(await fetchCatalog(token), true);
+      } catch {
+        // меню подтянется при следующем запуске
+      }
       setShift(null);
       save('shift', null);
       setOrders([]);
@@ -483,7 +620,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       setMoves([]);
       save('moves', []);
     },
-    [writeSession, applyCatalog]
+    [writeSession, applyCatalog, writeOutbox]
   );
 
   const connect = useCallback(
@@ -576,8 +713,9 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       const s = { openedAt: Date.now(), cashStart, staffId: userId ?? 0 };
       setShift(s);
       save('shift', s);
+      enqueue([{ type: 'shift.open', shift: shiftUid(s.openedAt), at: s.openedAt, staffId: s.staffId, cashStart }]);
     },
-    [userId]
+    [userId, enqueue]
   );
 
   // ---------- Склад ----------
@@ -612,7 +750,8 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         const d = deltas.get(p.id);
         if (!d) return p;
         const qty = Math.max(0, round3(p.qty + d)); // меньше нуля на складе быть не может
-        newMoves.push({ at, productId: p.id, delta: round3(qty - p.qty), kind, by, ...extra });
+        const delta = round3(qty - p.qty);
+        if (delta !== 0) newMoves.push({ at, productId: p.id, delta, kind, by, ...extra, ...(sessionRef.current ? { uid: newUid() } : null) });
         const np = { ...p, qty };
         if (p.qty > p.min && qty <= p.min) crossed.push(np);
         return np;
@@ -623,31 +762,36 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         save('moves', all);
         return all;
       });
+      enqueue(
+        newMoves.map((m) => ({ type: 'move' as const, uid: m.uid, productId: m.productId, delta: m.delta, kind: m.kind, at: m.at, by: m.by, ...(m.note ? { note: m.note } : null) }))
+      );
       if (crossed.length && stock.notify) {
         const names = crossed.map((p) => p.name[lang] || p.name.ru).join(', ');
         notifyNow(strings[lang]['st.notifyTitle'], strings[lang]['st.notifyBody'].replace('{names}', names));
       }
     },
-    [products, userId, writeProducts, stock.notify, lang]
+    [products, userId, writeProducts, stock.notify, lang, enqueue]
   );
 
   const saveProduct = useCallback(
     (p: Omit<Product, 'id'> & { id?: number }) => {
       const old = p.id != null ? products.find((x) => x.id === p.id) : undefined;
-      const prod: Product = { ...p, qty: round3(p.qty), min: round3(p.min), id: p.id ?? Math.max(0, ...products.map((x) => x.id)) + 1 };
+      const id = p.id ?? (sessionRef.current ? tempId(products) : Math.max(0, ...products.map((x) => x.id)) + 1);
+      const prod: Product = { ...p, qty: round3(p.qty), min: round3(p.min), id };
       writeProducts(old ? products.map((x) => (x.id === prod.id ? prod : x)) : [...products, prod]);
-      markDirty();
+      enqueue([productOp(prod)]);
       return prod;
     },
-    [products, writeProducts, markDirty]
+    [products, writeProducts, enqueue]
   );
   const deleteProduct = useCallback(
     (id: number) => {
       writeProducts(products.filter((x) => x.id !== id));
-      // убираем продукт и из техкарт
+      // убираем продукт и из техкарт (на сервере техкарты с ним удалятся сами)
       writeMenu(menu.map((m) => (m.recipe?.some((r) => r.productId === id) ? { ...m, recipe: m.recipe.filter((r) => r.productId !== id) } : m)));
+      enqueue([{ type: 'product.delete', id }]);
     },
-    [products, menu, writeProducts, writeMenu]
+    [products, menu, writeProducts, writeMenu, enqueue]
   );
   const receive = useCallback(
     (productId: number, amount: number, note?: string) => {
@@ -720,8 +864,9 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       save('shift', null);
       setAdminId(null);
       setCart({});
+      enqueue([{ type: 'shift.close', shift: shiftUid(shift.openedAt), at: closed.closedAt, cashActual }]);
     },
-    [shift, summary]
+    [shift, summary, enqueue]
   );
 
   const writeOrders = useCallback((next: Order[]) => {
@@ -737,6 +882,12 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     [history]
   );
 
+  // Строки чека для сервера: stock — списывался ли склад (по этому флагу отмена в веб-кассе вернёт продукты)
+  const saleLines = useCallback(
+    (lines: OrderLine[]) => lines.map((l) => ({ id: l.id, qty: l.qty, price: l.price, ...(l.name ? { name: l.name } : null), stock: !!menu.find((m) => m.id === l.id)?.recipe?.length })),
+    [menu]
+  );
+
   const deleteOrder = useCallback(
     (no: number) => {
       const o = orders.find((x) => x.no === no);
@@ -744,10 +895,11 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       const at = Date.now();
       writeOrders(orders.map((x) => (x.no === no ? { ...x, deleted: { by: admin.id, at }, synced: false } : x)));
       writeHistory({ at, by: admin.id, cashier: o.staffId, orderNo: no, action: 'delete', before: { lines: o.lines, total: o.total, parts: o.parts } });
+      enqueue([{ type: 'order.cancel', order: orderUid(o), by: admin.id, at }]);
       // продукты удалённого чека возвращаются на склад
       applyDeltas(consumption(o.lines), 'void', { orderNo: no });
     },
-    [orders, admin, writeOrders, writeHistory, consumption, applyDeltas]
+    [orders, admin, writeOrders, writeHistory, consumption, applyDeltas, enqueue]
   );
 
   const editOrder = useCallback(
@@ -778,6 +930,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         before: { lines: o.lines, total: o.total, parts: o.parts },
         after: { lines, total, parts },
       });
+      enqueue([{ type: 'order.edit', order: orderUid(o), by: admin.id, at, lines: saleLines(lines), total, parts, cashReceived: next.cashReceived }]);
       // разница по продуктам: было меньше блюд — вернуть, стало больше — списать
       const was = consumption(o.lines);
       const now = consumption(lines);
@@ -788,7 +941,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       }
       applyDeltas(diff, 'void', { orderNo: no });
     },
-    [orders, admin, writeOrders, writeHistory, consumption, applyDeltas]
+    [orders, admin, writeOrders, writeHistory, consumption, applyDeltas, enqueue, saleLines]
   );
 
   const add = useCallback((id: number) => setCart((c) => ({ ...c, [id]: Math.min((c[id] ?? 0) + 1, 99) })), []);
@@ -831,6 +984,21 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         synced: false,
         shiftAt: shift?.openedAt,
       };
+      enqueue([
+        {
+          type: 'order',
+          order: orderUid(order),
+          shift: shiftUid(order.shiftAt ?? order.createdAt),
+          shiftAt: order.shiftAt ?? order.createdAt,
+          no: order.no,
+          at: order.createdAt,
+          staffId: order.staffId,
+          lines: saleLines(order.lines),
+          total: order.total,
+          parts,
+          cashReceived,
+        },
+      ]);
       // списываем продукты по техкартам
       const use = new Map([...consumption(order.lines)].map(([id, a]) => [id, -a] as [number, number]));
       applyDeltas(use, 'sale', { orderNo: order.no });
@@ -843,7 +1011,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       setOrderType('takeaway');
       return order;
     },
-    [orderNo, userId, orderType, cartLines, cartTotal, orders, shift, consumption, applyDeltas]
+    [orderNo, userId, orderType, cartLines, cartTotal, orders, shift, consumption, applyDeltas, enqueue, saleLines]
   );
 
   const value: Ctx = {
@@ -877,6 +1045,8 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     session,
     accountIssue,
     online,
+    pending,
+    netLabel: t(online === false ? 'offline' : 'online') + (pending ? ` · ↑${pending}` : ''),
     venueName,
     staff: staffList,
     connect,
