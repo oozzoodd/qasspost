@@ -3,13 +3,15 @@
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react';
 import { load, save } from '@/lib/storage';
 import { strings, type Lang, type StrKey } from '@/i18n/strings';
-import { menu, staff as staffList, type MenuItem, type Staff } from '@/data/demo';
+import { demoCategories, demoMenu, staff as staffList, type Category, type MenuItem, type Staff } from '@/data/demo';
+import { dropPhoto } from '@/lib/photos';
 import { applyTheme, type ThemeName } from '@/theme/tokens';
 
 export type PayMethod = 'cash' | 'card' | 'click' | 'payme';
 export type PayPart = { method: PayMethod; amount: number };
 export type Shift = { openedAt: number; cashStart: number; staffId: number };
-export type OrderLine = { id: number; qty: number; price: number };
+// name — название на момент продажи: чек остаётся читаемым, даже если блюдо потом переименуют или удалят
+export type OrderLine = { id: number; qty: number; price: number; name?: Record<Lang, string> };
 export type Order = {
   no: number;
   createdAt: number;
@@ -69,6 +71,16 @@ type Ctx = {
   t: (key: StrKey, vars?: Record<string, string | number>) => string;
   name: (item: { name: Record<Lang, string> }) => string;
 
+  // Меню: хранится на устройстве, владелец (админ) меняет его сам
+  menu: MenuItem[];
+  categories: Category[];
+  lineName: (l: OrderLine) => string;
+  saveDish: (d: Omit<MenuItem, 'id'> & { id?: number }) => MenuItem;
+  deleteDish: (id: number) => void;
+  toggleDish: (id: number) => void; // в продаже / в стоп-листе
+  saveCategory: (c: Omit<Category, 'id'> & { id?: string }) => Category;
+  deleteCategory: (id: string) => boolean; // false — в категории есть блюда
+
   user: Staff | null;
   login: (pin: string) => Staff | null;
   logout: () => void;
@@ -116,12 +128,14 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   const [orderNo, setOrderNo] = useState(148);
   const [orders, setOrders] = useState<Order[]>([]);
   const [history, setHistory] = useState<HistoryEntry[]>([]);
+  const [menu, setMenu] = useState<MenuItem[]>(demoMenu);
+  const [categories, setCategories] = useState<Category[]>(demoCategories);
   const [adminId, setAdminId] = useState<number | null>(null);
 
   // Загружаем сохранённое с устройства при запуске
   useEffect(() => {
     (async () => {
-      const [l, th, ob, u, s, n, o, h] = await Promise.all([
+      const [l, th, ob, u, s, n, o, h, m, c] = await Promise.all([
         load<Lang | null>('lang', null),
         load<ThemeName>('theme', 'light'),
         load<boolean>('onboarded', false),
@@ -130,6 +144,8 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         load<number>('orderNo', 148),
         load<Order[]>('orders', []),
         load<HistoryEntry[]>('history', []),
+        load<MenuItem[] | null>('menu', null),
+        load<Category[] | null>('cats', null),
       ]);
       if (l) setLangState(l);
       applyTheme(th);
@@ -140,6 +156,9 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       setOrderNo(n);
       setOrders(o);
       setHistory(h);
+      if (m) setMenu(m);
+      // у категорий из старых версий могло не быть иконки — берём из стартового меню
+      if (c) setCategories(c.map((x) => ({ ...x, icon: x.icon ?? demoCategories.find((d) => d.id === x.id)?.icon ?? 'dish' })));
       setHydrated(true);
     })();
   }, []);
@@ -167,7 +186,76 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     },
     [dict]
   );
-  const name = useCallback((item: { name: Record<Lang, string> }) => item.name[lang], [lang]);
+  const name = useCallback((item: { name: Record<Lang, string> }) => item.name[lang] || item.name.ru || item.name.uz, [lang]);
+  const lineName = useCallback(
+    (l: OrderLine) => {
+      const src = l.name ?? menu.find((m) => m.id === l.id)?.name;
+      return src ? src[lang] || src.ru || src.uz : '—';
+    },
+    [lang, menu]
+  );
+
+  const writeMenu = useCallback((next: MenuItem[]) => {
+    setMenu(next);
+    save('menu', next);
+  }, []);
+  const writeCats = useCallback((next: Category[]) => {
+    setCategories(next);
+    save('cats', next);
+  }, []);
+
+  const saveDish = useCallback(
+    (d: Omit<MenuItem, 'id'> & { id?: number }) => {
+      const old = d.id != null ? menu.find((m) => m.id === d.id) : undefined;
+      const item: MenuItem = { ...d, id: d.id ?? Math.max(0, ...menu.map((m) => m.id)) + 1 };
+      if (old?.photo && old.photo !== item.photo) dropPhoto(old.photo);
+      writeMenu(old ? menu.map((m) => (m.id === item.id ? item : m)) : [...menu, item]);
+      return item;
+    },
+    [menu, writeMenu]
+  );
+  const deleteDish = useCallback(
+    (id: number) => {
+      dropPhoto(menu.find((m) => m.id === id)?.photo);
+      writeMenu(menu.filter((m) => m.id !== id));
+      setCart((c) => {
+        const next = { ...c };
+        delete next[id];
+        return next;
+      });
+    },
+    [menu, writeMenu]
+  );
+  const toggleDish = useCallback(
+    (id: number) => {
+      writeMenu(menu.map((m) => (m.id === id ? { ...m, hidden: !m.hidden } : m)));
+      setCart((c) => {
+        const next = { ...c };
+        delete next[id]; // скрытое блюдо убираем и из текущего заказа
+        return next;
+      });
+    },
+    [menu, writeMenu]
+  );
+  const saveCategory = useCallback(
+    (c: Omit<Category, 'id'> & { id?: string }) => {
+      const cat: Category = { ...c, id: c.id ?? `c${Date.now()}` };
+      const exists = categories.some((x) => x.id === cat.id);
+      writeCats(exists ? categories.map((x) => (x.id === cat.id ? cat : x)) : [...categories, cat]);
+      // цвет категории меняет и цвет её блюд
+      if (exists) writeMenu(menu.map((m) => (m.cat === cat.id ? { ...m, tint: cat.tint } : m)));
+      return cat;
+    },
+    [categories, menu, writeCats, writeMenu]
+  );
+  const deleteCategory = useCallback(
+    (id: string) => {
+      if (menu.some((m) => m.cat === id)) return false;
+      writeCats(categories.filter((x) => x.id !== id));
+      return true;
+    },
+    [categories, menu, writeCats]
+  );
 
   const user = useMemo(() => staffList.find((s) => s.id === userId) ?? null, [userId]);
   const login = useCallback((pin: string) => {
@@ -317,13 +405,11 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
 
   const cartLines = useMemo(
     () =>
-      Object.entries(cart)
-        .map(([id, qty]) => {
-          const item = menu.find((m) => m.id === Number(id))!;
-          return { id: item.id, qty, price: item.price, item };
-        })
-        .filter((l) => l.item),
-    [cart]
+      Object.entries(cart).flatMap(([id, qty]) => {
+        const item = menu.find((m) => m.id === Number(id));
+        return item ? [{ id: item.id, qty, price: item.price, item }] : [];
+      }),
+    [cart, menu]
   );
   const cartCount = cartLines.reduce((s, l) => s + l.qty, 0);
   const cartTotal = cartLines.reduce((s, l) => s + l.qty * l.price, 0);
@@ -336,7 +422,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         createdAt: Date.now(),
         staffId: userId ?? 0,
         type: orderType,
-        lines: cartLines.map(({ id, qty, price }) => ({ id, qty, price })),
+        lines: cartLines.map(({ id, qty, price, item }) => ({ id, qty, price, name: item.name })),
         total: cartTotal,
         parts,
         cashReceived,
@@ -366,6 +452,14 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     finishOnboarding,
     t,
     name,
+    menu,
+    categories,
+    lineName,
+    saveDish,
+    deleteDish,
+    toggleDish,
+    saveCategory,
+    deleteCategory,
     user,
     login,
     logout,

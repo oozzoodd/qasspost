@@ -10,7 +10,7 @@ import Animated from 'react-native-reanimated';
 import { colors, money, shadow } from '@/theme/tokens';
 import { motion } from '@/theme/motion';
 import { useApp, type Order } from '@/state/app';
-import { menu, staff as staffList } from '@/data/demo';
+import { staff as staffList } from '@/data/demo';
 import { Txt } from '@/ui/Txt';
 import { Icon, type IconName } from '@/ui/Icon';
 import { PressableScale } from '@/ui/PressableScale';
@@ -26,7 +26,7 @@ const hm = (ts: number) => {
 type Filter = 'all' | 'cash' | 'card' | 'qr' | 'deleted';
 
 export default function ReceiptsScreen() {
-  const { t, name, user, shift, summary, admin, adminLogout, deleteOrder } = useApp();
+  const { t, name, lineName, user, shift, summary, admin, adminLogout, deleteOrder } = useApp();
   const { width } = useWindowDimensions();
   const insets = useSafeAreaInsets();
   const compact = width < 360;
@@ -199,11 +199,10 @@ export default function ReceiptsScreen() {
           <Animated.View entering={motion.fade()} style={{ paddingBottom: 12, gap: 10 }}>
             <View style={{ backgroundColor: colors.well, borderRadius: 14, padding: 12, gap: 6 }}>
               {o.lines.map((l) => {
-                const m = menu.find((x) => x.id === l.id);
                 return (
                   <View key={l.id} style={{ flexDirection: 'row', gap: 8 }}>
                     <Txt size={14} style={{ flex: 1 }} numberOfLines={2}>
-                      {m ? name(m) : '—'} × {l.qty}
+                      {lineName(l)} × {l.qty}
                     </Txt>
                     <Txt v="bold" size={14}>
                       {money(l.qty * l.price)}

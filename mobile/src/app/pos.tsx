@@ -1,14 +1,14 @@
 // Экран 4: касса. Плитки блюд, категории, поиск и текущий заказ.
 // На телефоне заказ — плашка снизу (по нажатию открывается окно заказа), на планшете — панель справа.
 import React, { useEffect, useMemo, useState } from 'react';
-import { View, ScrollView, TextInput, Pressable, useWindowDimensions } from 'react-native';
+import { View, ScrollView, TextInput, Pressable, Image, useWindowDimensions } from 'react-native';
 import { router } from 'expo-router';
 import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 import Animated from 'react-native-reanimated';
 import { colors, fonts, money, shadow } from '@/theme/tokens';
 import { motion } from '@/theme/motion';
 import { useApp } from '@/state/app';
-import { categories, menu, type MenuItem } from '@/data/demo';
+import type { MenuItem } from '@/data/demo';
 import { Txt } from '@/ui/Txt';
 import { Icon } from '@/ui/Icon';
 import { Money } from '@/ui/Money';
@@ -35,12 +35,17 @@ function Tile({ item, qty, width, onAdd, onRemove, label, removeLabel }: { item:
         accessibilityLabel={`${label}, ${money(item.price)}${qty ? `, ×${qty}` : ''}`}
         style={[{ height: 122, borderRadius: 20, backgroundColor: colors.card, borderWidth: 2, borderColor: on ? colors.coral : colors.card, padding: 12 }, shadow.card()]}
       >
-        <View style={{ height: 40, flexDirection: 'row', alignItems: 'flex-start' }}>
-          <View style={{ width: 40, height: 40, borderRadius: 12, backgroundColor: c.bg, alignItems: 'center', justifyContent: 'center' }}>
-            <Icon name={item.icon} size={22} color={c.fg} stroke={1.9} />
+        {item.photo ? (
+          // Фото блюда — крупнее иконки, чтобы кассир находил блюдо с первого взгляда
+          <Image source={{ uri: item.photo }} accessibilityIgnoresInvertColors style={{ height: 50, borderRadius: 12, backgroundColor: c.bg }} resizeMode="cover" />
+        ) : (
+          <View style={{ height: 40, flexDirection: 'row', alignItems: 'flex-start' }}>
+            <View style={{ width: 40, height: 40, borderRadius: 12, backgroundColor: c.bg, alignItems: 'center', justifyContent: 'center' }}>
+              <Icon name={item.icon} size={22} color={c.fg} stroke={1.9} />
+            </View>
           </View>
-        </View>
-        <Txt v="bold" size={14} numberOfLines={2} style={{ marginTop: 'auto' }}>
+        )}
+        <Txt v="bold" size={14} numberOfLines={item.photo ? 1 : 2} style={{ marginTop: 'auto' }}>
           {label}
         </Txt>
         <Txt v="displayMedium" size={14} style={{ marginTop: 2 }}>
@@ -74,7 +79,7 @@ function Tile({ item, qty, width, onAdd, onRemove, label, removeLabel }: { item:
 }
 
 export default function PosScreen() {
-  const { t, lang, name, user, shift, summary, cart, add, dec, cartCount, cartTotal, cartLines, orderNo, clearCart, orderType, setOrderType, logout } = useApp();
+  const { t, lang, name, menu, categories, user, shift, summary, cart, add, dec, cartCount, cartTotal, cartLines, orderNo, clearCart, orderType, setOrderType, logout } = useApp();
   const { width } = useWindowDimensions();
   const insets = useSafeAreaInsets();
   const [cat, setCat] = useState<string>('all');
@@ -90,10 +95,13 @@ export default function PosScreen() {
   const sidePad = wide ? 24 : 16;
   const tileW = Math.floor((mainW - sidePad * 2 - gap * (cols - 1)) / cols);
 
+  // В чипах — только категории, где есть блюда в продаже
+  const cats = useMemo(() => categories.filter((c) => menu.some((m) => m.cat === c.id && !m.hidden)), [categories, menu]);
+  const activeCat = cat === 'all' || cats.some((c) => c.id === cat) ? cat : 'all'; // категория опустела — показываем все
   const items = useMemo(() => {
     const qq = q.trim().toLowerCase();
-    return menu.filter((m) => (cat === 'all' || m.cat === cat) && (!qq || name(m).toLowerCase().includes(qq)));
-  }, [cat, q, name]);
+    return menu.filter((m) => !m.hidden && (activeCat === 'all' || m.cat === activeCat) && (!qq || name(m).toLowerCase().includes(qq)));
+  }, [activeCat, q, name, menu]);
 
   // Если кассир не вошёл или смена не открыта — назад
   useEffect(() => {
@@ -121,6 +129,7 @@ export default function PosScreen() {
       title={name(user)}
       subtitle={`${t(`role.${user.role}`)} · ${t('pos.since', { time: since, name: name(user) })}`}
       items={[
+        { icon: 'menu', label: t('menu.menu'), value: String(menu.length), onPress: () => router.push('/menu') },
         { icon: 'receipt', label: t('menu.receipts'), value: String(summary?.orders.length ?? 0), onPress: () => router.push('/receipts') },
         { icon: 'lock', label: t('menu.close'), onPress: () => router.push('/shift-close'), tone: 'danger' },
         {
@@ -184,8 +193,8 @@ export default function PosScreen() {
 
   const chips = (
     <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 8, paddingHorizontal: sidePad }} style={{ flexGrow: 0, flexShrink: 0, height: 42, marginTop: 14 }}>
-      {[{ id: 'all', label: t('pos.all') }, ...categories.map((x) => ({ id: x.id, label: name(x) }))].map((x) => {
-        const on = x.id === cat;
+      {[{ id: 'all', label: t('pos.all') }, ...cats.map((x) => ({ id: x.id, label: name(x) }))].map((x) => {
+        const on = x.id === activeCat;
         return (
           <PressableScale
             key={x.id}

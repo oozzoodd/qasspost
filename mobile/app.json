@@ -34,7 +34,14 @@
         }
       ],
       "expo-sqlite",
-      "expo-localization"
+      "expo-localization",
+      [
+        "expo-image-picker",
+        {
+          "photosPermission": "Qasso uses your photos to show dishes in the menu.",
+          "cameraPermission": "Qasso uses the camera to take photos of dishes for the menu."
+        }
+      ]
     ],
     "scheme": "qasso",
     "backgroundColor": "#F5F3EE",

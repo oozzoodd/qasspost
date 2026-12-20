@@ -5,7 +5,8 @@ import type { Lang } from '@/i18n/strings';
 
 export type Tint = 'wrap' | 'burger' | 'drink' | 'snack';
 
-export type Category = { id: string; name: Record<Lang, string>; tint: Tint };
+// icon — иконка категории: её получают новые блюда, пока владелец не выбрал свою иконку или фото
+export type Category = { id: string; name: Record<Lang, string>; tint: Tint; icon: IconName };
 export type MenuItem = {
   id: number;
   cat: string;
@@ -13,20 +14,23 @@ export type MenuItem = {
   price: number;
   icon: IconName;
   tint: Tint;
+  photo?: string; // фото блюда (если есть — на кассе показывается вместо иконки)
+  hidden?: boolean; // в стоп-листе: на кассе не показывается
 };
 export type Staff = { id: number; name: Record<Lang, string>; initials: Record<Lang, string>; pin: string; role: 'cashier' | 'admin' | 'owner'; tint: Tint };
 
 export const venue = { name: 'Burger Point', address: { ru: 'Чиланзар, 9 квартал', uz: 'Chilonzor, 9-kvartal' } };
 
-export const categories: Category[] = [
-  { id: 'wrap', name: { ru: 'Лаваш', uz: 'Lavash' }, tint: 'wrap' },
-  { id: 'burger', name: { ru: 'Бургеры', uz: 'Burgerlar' }, tint: 'burger' },
-  { id: 'snack', name: { ru: 'Снеки', uz: 'Sneklar' }, tint: 'snack' },
-  { id: 'drink', name: { ru: 'Напитки', uz: 'Ichimliklar' }, tint: 'drink' },
-  { id: 'sauce', name: { ru: 'Соусы', uz: 'Souslar' }, tint: 'snack' },
+// Стартовое меню: при первом запуске копируется на устройство, дальше владелец меняет его сам
+export const demoCategories: Category[] = [
+  { id: 'wrap', name: { ru: 'Лаваш', uz: 'Lavash' }, tint: 'wrap', icon: 'wrap' },
+  { id: 'burger', name: { ru: 'Бургеры', uz: 'Burgerlar' }, tint: 'burger', icon: 'burger' },
+  { id: 'snack', name: { ru: 'Снеки', uz: 'Sneklar' }, tint: 'snack', icon: 'fries' },
+  { id: 'drink', name: { ru: 'Напитки', uz: 'Ichimliklar' }, tint: 'drink', icon: 'cola' },
+  { id: 'sauce', name: { ru: 'Соусы', uz: 'Souslar' }, tint: 'snack', icon: 'sauce' },
 ];
 
-export const menu: MenuItem[] = [
+export const demoMenu: MenuItem[] = [
   { id: 1, cat: 'wrap', name: { ru: 'Лаваш классик', uz: 'Lavash klassik' }, price: 32000, icon: 'wrap', tint: 'wrap' },
   { id: 2, cat: 'wrap', name: { ru: 'Лаваш с сыром', uz: 'Pishloqli lavash' }, price: 36000, icon: 'wrap', tint: 'wrap' },
   { id: 3, cat: 'wrap', name: { ru: 'Шаурма в пите', uz: 'Pitada shaurma' }, price: 30000, icon: 'wrap', tint: 'wrap' },

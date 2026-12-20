@@ -17,7 +17,7 @@ import Animated, {
 import { colors, money, shadow } from '@/theme/tokens';
 import { motion } from '@/theme/motion';
 import { useApp, type PayMethod } from '@/state/app';
-import { menu, staff, venue } from '@/data/demo';
+import { staff, venue } from '@/data/demo';
 import { Txt } from '@/ui/Txt';
 import { Button } from '@/ui/Button';
 import { Icon } from '@/ui/Icon';
@@ -102,7 +102,7 @@ function Zigzag({ width, color }: { width: number; color: string }) {
 }
 
 export default function PaidScreen() {
-  const { t, lastOrder, name } = useApp();
+  const { t, lastOrder, name, lineName } = useApp();
   const { width } = useWindowDimensions();
   const wide = width >= 900;
   const order = lastOrder;
@@ -165,11 +165,10 @@ export default function PaidScreen() {
             </Txt>
             <View style={{ marginVertical: 12, borderTopWidth: 1, borderColor: colors.lineStrong }} />
             {order.lines.map((l) => {
-              const it = menu.find((m) => m.id === l.id);
               return (
                 <View key={l.id} style={{ flexDirection: 'row', justifyContent: 'space-between', paddingVertical: 3 }}>
                   <Txt size={14}>
-                    {it ? name(it) : '—'} × {l.qty}
+                    {lineName(l)} × {l.qty}
                   </Txt>
                   <Txt v="bold" size={14}>
                     {money(l.qty * l.price)}

@@ -12,6 +12,17 @@ const paths = {
   cola: 'M7 5h10l-1.5 15h-7zM12 5l2.5-3M7.5 10h9',
   tea: 'M5 10h11v4a5 5 0 0 1-5 5h-1a5 5 0 0 1-5-5zM16 11.5h1.5a2 2 0 0 1 0 4H16M9 3.5v3M12.5 3.5v3',
   sauce: 'M9 3h6v4l2 3v10a1 1 0 0 1-1 1H8a1 1 0 0 1-1-1V10l2-3zM7 13h10',
+  pizza: 'M3.5 7.5c5.5-3.3 11.5-3.3 17 0L12 21zM9 10.5h.01M14 12h.01M11.5 15.5h.01',
+  coffee: 'M7 7l1.2 14h7.6L17 7zM6 7h12M8 4h8l1 3H7zM7.6 12h8.8',
+  juice: 'M6 7h12l-1.5 14h-9zM13 7l2-5h3M6.5 12h11',
+  cake: 'M3 18l18-6v8H3zM3 18l9-9 9 3M12 9V5.5',
+  icecream: 'M8 11l4 10 4-10M7 11a5 5 0 1 1 10 0z',
+  bowl: 'M3 11h18a9 9 0 0 1-18 0zM8 7.5c0-1.5 1-1.5 1-3M12 7.5c0-1.5 1-1.5 1-3M16 7.5c0-1.5 1-1.5 1-3',
+  salad: 'M3 12h18a9 9 0 0 1-18 0zM9 12c0-3 1.5-5 4-6M13 12c.5-2.5 2-4 5-4.5M6.5 9.5c1.2.5 2.2 1.4 2.5 2.5',
+  kebab: 'M3 21l3.5-3.5M17.5 6.5L21 3M6 15l3-3 3 3-3 3zM9.5 11.5l3-3 3 3-3 3zM13 8l3-3 3 3-3 3z',
+  chicken: 'M14 4a6 6 0 0 1 4.2 10.2c-1.6 1.6-3.8 2-5.7 1.3L9.6 18.4a2 2 0 1 1-2.8 2.1 2 2 0 1 1-1.3-3.4l2.9-2.9c-.7-1.9-.3-4.1 1.3-5.7A6 6 0 0 1 14 4z',
+  bread: 'M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18zM12 8a4 4 0 1 0 0 8 4 4 0 0 0 0-8zM12 11.5v1',
+  dish: 'M3 18h18M5 18a7 7 0 0 1 14 0M12 9v2M10 7.5h4',
   cash: 'M3 7h18v10H3zM12 9.5a2.5 2.5 0 1 0 0 5 2.5 2.5 0 0 0 0-5zM6 7v10M18 7v10',
   card: 'M3 6h18v12H3zM3 10h18M7 15h4',
   qr: 'M4 4h6v6H4zM14 4h6v6h-6zM4 14h6v6H4zM14 14h2v2h-2zM18 18h2v2h-2zM14 18h2M18 14h2',
@@ -39,9 +50,15 @@ const paths = {
   chevron: 'M9 5l7 7-7 7',
   alert: 'M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18zM12 7.5v5.5M12 16.5v.5',
   shield: 'M12 3l8 3v6c0 4.5-3.4 8-8 9-4.6-1-8-4.5-8-9V6zM8.5 12l2.5 2.5 4.5-5',
+  camera: 'M4 8h3l2-3h6l2 3h3v11H4zM12 10.5a3 3 0 1 0 0 6 3 3 0 0 0 0-6z',
+  image: 'M4 5h16v14H4zM4 16l5-5 4 4 2-2 5 5M15.5 8.5h.01',
+  folder: 'M3 6h6l2 2h10v11H3z',
 } as const;
 
 export type IconName = keyof typeof paths;
+
+// Иконки, которые владелец может выбрать для блюда или категории
+export const foodIcons: IconName[] = ['wrap', 'burger', 'hotdog', 'pizza', 'fries', 'samsa', 'kebab', 'chicken', 'bowl', 'salad', 'bread', 'cake', 'icecream', 'cola', 'juice', 'tea', 'coffee', 'sauce', 'dish'];
 
 export function Icon({
   name,
