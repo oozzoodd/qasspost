@@ -30,9 +30,10 @@ export function PressableScale({
   const s = useSharedValue(1);
   const o = useSharedValue(1);
 
+  // Неактивная кнопка — бледная. Прозрачность задаём здесь же, иначе анимация нажатия её перебивает.
   const anim = useAnimatedStyle(() => ({
     transform: [{ scale: s.value }],
-    opacity: o.value,
+    opacity: disabled ? 0.45 : o.value,
   }));
 
   return (
@@ -53,7 +54,7 @@ export function PressableScale({
         if (feedback !== 'none') haptic[feedback]();
         onPress?.(e);
       }}
-      style={[style, anim, disabled ? { opacity: 0.45 } : null]}
+      style={[style, anim]}
     >
       {children}
     </AnimatedPressable>

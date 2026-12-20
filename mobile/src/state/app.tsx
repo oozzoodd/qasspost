@@ -21,6 +21,41 @@ export type Order = {
   cashReceived: number; // сколько наличных дал покупатель (для сдачи)
   change: number;
   synced: boolean; // false — ещё не отправлен на сервер
+  shiftAt?: number; // к какой смене относится (время её открытия)
+  deleted?: { by: number; at: number }; // удалён админом: кто и когда
+  edited?: { by: number; at: number }; // последний раз изменён админом
+};
+
+// Запись в истории: каждое изменение и удаление чека. Владелец потом видит это в отчётах.
+export type HistoryEntry = {
+  at: number;
+  by: number; // кто сделал (админ)
+  cashier: number; // чья смена
+  orderNo: number;
+  action: 'delete' | 'edit';
+  before: Pick<Order, 'lines' | 'total' | 'parts'>;
+  after?: Pick<Order, 'lines' | 'total' | 'parts'>;
+};
+
+// Итог закрытой смены
+export type ClosedShift = Shift & {
+  closedAt: number;
+  revenue: number;
+  count: number;
+  cashExpected: number;
+  cashActual: number;
+};
+
+// Сводка по смене: выручка, число чеков, разбивка по способам оплаты, наличные в кассе
+export type ShiftSummary = {
+  orders: Order[]; // все чеки смены, включая удалённые
+  active: Order[]; // без удалённых
+  revenue: number;
+  count: number;
+  avg: number;
+  byMethod: Record<PayMethod, number>;
+  cashSales: number;
+  cashExpected: number;
 };
 
 type Ctx = {
@@ -40,6 +75,16 @@ type Ctx = {
 
   shift: Shift | null;
   openShift: (cashStart: number) => void;
+  summary: ShiftSummary | null;
+  closeShift: (cashActual: number) => void;
+
+  // Права админа на время работы с чеками (вход по PIN админа, не сохраняется)
+  admin: Staff | null;
+  adminLogin: (pin: string) => Staff | null;
+  adminLogout: () => void;
+  deleteOrder: (no: number) => void;
+  editOrder: (no: number, lines: OrderLine[], parts: PayPart[]) => void;
+  history: HistoryEntry[];
 
   cart: Record<number, number>;
   cartLines: (OrderLine & { item: MenuItem })[];
@@ -70,11 +115,13 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   const [orderType, setOrderType] = useState<'takeaway' | 'inside'>('takeaway');
   const [orderNo, setOrderNo] = useState(148);
   const [orders, setOrders] = useState<Order[]>([]);
+  const [history, setHistory] = useState<HistoryEntry[]>([]);
+  const [adminId, setAdminId] = useState<number | null>(null);
 
   // Загружаем сохранённое с устройства при запуске
   useEffect(() => {
     (async () => {
-      const [l, th, ob, u, s, n, o] = await Promise.all([
+      const [l, th, ob, u, s, n, o, h] = await Promise.all([
         load<Lang | null>('lang', null),
         load<ThemeName>('theme', 'light'),
         load<boolean>('onboarded', false),
@@ -82,6 +129,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         load<Shift | null>('shift', null),
         load<number>('orderNo', 148),
         load<Order[]>('orders', []),
+        load<HistoryEntry[]>('history', []),
       ]);
       if (l) setLangState(l);
       applyTheme(th);
@@ -91,6 +139,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       setShift(s);
       setOrderNo(n);
       setOrders(o);
+      setHistory(h);
       setHydrated(true);
     })();
   }, []);
@@ -131,8 +180,21 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   }, []);
   const logout = useCallback(() => {
     setUserId(null);
+    setAdminId(null);
     save('user', null);
   }, []);
+
+  // Если на смене сам админ — права у него уже есть. Иначе нужен PIN админа.
+  const admin = useMemo(() => {
+    if (user?.role === 'admin') return user;
+    return staffList.find((s) => s.id === adminId && s.role === 'admin') ?? null;
+  }, [user, adminId]);
+  const adminLogin = useCallback((pin: string) => {
+    const found = staffList.find((s) => s.pin === pin && s.role === 'admin') ?? null;
+    if (found) setAdminId(found.id);
+    return found;
+  }, []);
+  const adminLogout = useCallback(() => setAdminId(null), []);
 
   const openShift = useCallback(
     (cashStart: number) => {
@@ -141,6 +203,103 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       save('shift', s);
     },
     [userId]
+  );
+
+  // Чеки текущей смены и итоги по ним
+  const summary = useMemo<ShiftSummary | null>(() => {
+    if (!shift) return null;
+    const list = orders.filter((o) => (o.shiftAt ?? o.createdAt) >= shift.openedAt && o.createdAt >= shift.openedAt);
+    const active = list.filter((o) => !o.deleted);
+    const byMethod: Record<PayMethod, number> = { cash: 0, card: 0, click: 0, payme: 0 };
+    for (const o of active) for (const p of o.parts) byMethod[p.method] += p.amount;
+    const revenue = active.reduce((s, o) => s + o.total, 0);
+    return {
+      orders: list,
+      active,
+      revenue,
+      count: active.length,
+      avg: active.length ? Math.round(revenue / active.length) : 0,
+      byMethod,
+      cashSales: byMethod.cash,
+      cashExpected: shift.cashStart + byMethod.cash,
+    };
+  }, [orders, shift]);
+
+  const closeShift = useCallback(
+    async (cashActual: number) => {
+      if (!shift || !summary) return;
+      const closed: ClosedShift = {
+        ...shift,
+        closedAt: Date.now(),
+        revenue: summary.revenue,
+        count: summary.count,
+        cashExpected: summary.cashExpected,
+        cashActual,
+      };
+      const prev = await load<ClosedShift[]>('shifts', []);
+      save('shifts', [closed, ...prev].slice(0, 200));
+      setShift(null);
+      save('shift', null);
+      setAdminId(null);
+      setCart({});
+    },
+    [shift, summary]
+  );
+
+  const writeOrders = useCallback((next: Order[]) => {
+    setOrders(next);
+    save('orders', next);
+  }, []);
+  const writeHistory = useCallback(
+    (entry: HistoryEntry) => {
+      const next = [entry, ...history].slice(0, 1000);
+      setHistory(next);
+      save('history', next);
+    },
+    [history]
+  );
+
+  const deleteOrder = useCallback(
+    (no: number) => {
+      const o = orders.find((x) => x.no === no);
+      if (!admin || !o || o.deleted) return;
+      const at = Date.now();
+      writeOrders(orders.map((x) => (x.no === no ? { ...x, deleted: { by: admin.id, at }, synced: false } : x)));
+      writeHistory({ at, by: admin.id, cashier: o.staffId, orderNo: no, action: 'delete', before: { lines: o.lines, total: o.total, parts: o.parts } });
+    },
+    [orders, admin, writeOrders, writeHistory]
+  );
+
+  const editOrder = useCallback(
+    (no: number, lines: OrderLine[], parts: PayPart[]) => {
+      const o = orders.find((x) => x.no === no);
+      if (!admin || !o || o.deleted || lines.length === 0) return;
+      const at = Date.now();
+      const total = lines.reduce((s, l) => s + l.qty * l.price, 0);
+      const cash = parts.find((p) => p.method === 'cash')?.amount ?? 0;
+      const next: Order = {
+        ...o,
+        lines,
+        total,
+        parts,
+        // покупатель дал столько же наличных, сколько и раньше; сдача пересчитывается
+        cashReceived: cash > 0 ? Math.max(o.cashReceived, cash) : 0,
+        change: cash > 0 ? Math.max(o.cashReceived, cash) - cash : 0,
+        edited: { by: admin.id, at },
+        synced: false,
+      };
+      writeOrders(orders.map((x) => (x.no === no ? next : x)));
+      writeHistory({
+        at,
+        by: admin.id,
+        cashier: o.staffId,
+        orderNo: no,
+        action: 'edit',
+        before: { lines: o.lines, total: o.total, parts: o.parts },
+        after: { lines, total, parts },
+      });
+    },
+    [orders, admin, writeOrders, writeHistory]
   );
 
   const add = useCallback((id: number) => setCart((c) => ({ ...c, [id]: Math.min((c[id] ?? 0) + 1, 99) })), []);
@@ -183,6 +342,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         cashReceived,
         change: Math.max(0, cashReceived - cashPart),
         synced: false,
+        shiftAt: shift?.openedAt,
       };
       const nextOrders = [order, ...orders].slice(0, 500);
       setOrders(nextOrders);
@@ -193,7 +353,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       setOrderType('takeaway');
       return order;
     },
-    [orderNo, userId, orderType, cartLines, cartTotal, orders]
+    [orderNo, userId, orderType, cartLines, cartTotal, orders, shift]
   );
 
   const value: Ctx = {
@@ -211,6 +371,14 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     logout,
     shift,
     openShift,
+    summary,
+    closeShift,
+    admin,
+    adminLogin,
+    adminLogout,
+    deleteOrder,
+    editOrder,
+    history,
     cart,
     cartLines,
     cartCount,

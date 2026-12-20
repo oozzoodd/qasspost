@@ -17,6 +17,7 @@ import { Segmented } from '@/ui/Segmented';
 import { NetPill, tint } from '@/ui/parts';
 import { PressableScale } from '@/ui/PressableScale';
 import { OrderLines, ClearButton } from '@/ui/order';
+import { UserMenu } from '@/ui/UserMenu';
 
 const pad = (n: number) => String(n).padStart(2, '0');
 
@@ -73,12 +74,13 @@ function Tile({ item, qty, width, onAdd, onRemove, label, removeLabel }: { item:
 }
 
 export default function PosScreen() {
-  const { t, lang, name, user, shift, cart, add, dec, cartCount, cartTotal, cartLines, orderNo, clearCart, orderType, setOrderType, logout } = useApp();
+  const { t, lang, name, user, shift, summary, cart, add, dec, cartCount, cartTotal, cartLines, orderNo, clearCart, orderType, setOrderType, logout } = useApp();
   const { width } = useWindowDimensions();
   const insets = useSafeAreaInsets();
   const [cat, setCat] = useState<string>('all');
   const [q, setQ] = useState('');
   const [sheet, setSheet] = useState(false); // окно заказа на телефоне
+  const [userMenu, setUserMenu] = useState(false); // меню кассира: чеки, закрытие смены, смена кассира
 
   const wide = width >= 900;
   const panelW = 372;
@@ -109,6 +111,29 @@ export default function PosScreen() {
     router.push('/pay');
   };
   const c = tint(user.tint);
+
+  const menuEl = (
+    <UserMenu
+      visible={userMenu}
+      onClose={() => setUserMenu(false)}
+      user={user}
+      initials={user.initials[lang]}
+      title={name(user)}
+      subtitle={`${t(`role.${user.role}`)} · ${t('pos.since', { time: since, name: name(user) })}`}
+      items={[
+        { icon: 'receipt', label: t('menu.receipts'), value: String(summary?.orders.length ?? 0), onPress: () => router.push('/receipts') },
+        { icon: 'lock', label: t('menu.close'), onPress: () => router.push('/shift-close'), tone: 'danger' },
+        {
+          icon: 'user',
+          label: t('menu.switch'),
+          onPress: () => {
+            logout();
+            router.replace('/login');
+          },
+        },
+      ]}
+    />
+  );
 
   const lines = (
     <OrderLines lines={cartLines} label={name} onDec={dec} onInc={add} sum={t('sum')} emptyText={t('pos.empty')} decLabel={t('pos.removeOne')} incLabel={t('pos.addOne')} />
@@ -145,11 +170,9 @@ export default function PosScreen() {
       </View>
       {wide ? searchBox : <NetPill online label={t('online')} />}
       <PressableScale
-        onPress={() => {
-          logout();
-          router.replace('/login');
-        }}
+        onPress={() => setUserMenu(true)}
         accessibilityLabel={name(user)}
+        accessibilityHint={t('menu.close')}
         style={{ width: 44, height: 44, borderRadius: 22, backgroundColor: c.bg, alignItems: 'center', justifyContent: 'center' }}
       >
         <Txt v="heavy" size={14} color={c.fg}>
@@ -245,6 +268,7 @@ export default function PosScreen() {
             <Button style={{ marginTop: 14 }} height={60} title={t('pos.pay', { sum: money(cartTotal) })} disabled={cartCount === 0} onPress={goPay} />
           </View>
         </SafeAreaView>
+        {menuEl}
       </View>
     );
   }
@@ -323,6 +347,7 @@ export default function PosScreen() {
           </Animated.View>
         </View>
       ) : null}
+      {menuEl}
     </SafeAreaView>
   );
 }

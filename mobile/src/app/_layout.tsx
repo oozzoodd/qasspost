@@ -51,6 +51,9 @@ function Navigator() {
       <Stack.Screen name="pos" options={{ animation: 'fade', gestureEnabled: false }} />
       <Stack.Screen name="pay" options={{ animation: 'slide_from_right' }} />
       <Stack.Screen name="paid" options={{ animation: 'fade', gestureEnabled: false }} />
+      <Stack.Screen name="shift-close" options={{ animation: 'slide_from_right' }} />
+      <Stack.Screen name="receipts" options={{ animation: 'slide_from_right' }} />
+      <Stack.Screen name="receipt-edit" options={{ animation: 'slide_from_bottom' }} />
     </Stack>
     </>
   );
