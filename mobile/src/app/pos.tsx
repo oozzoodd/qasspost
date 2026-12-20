@@ -21,16 +21,18 @@ import { UserMenu } from '@/ui/UserMenu';
 
 const pad = (n: number) => String(n).padStart(2, '0');
 
-function Tile({ item, qty, width, onAdd, onRemove, label, removeLabel }: { item: MenuItem; qty: number; width: number; onAdd: () => void; onRemove: () => void; label: string; removeLabel: string }) {
+// Плитка блюда. memo — перерисовывается только когда меняется её количество или само блюдо.
+// shown — плитка создаётся один раз и при смене категории просто прячется: так переключение мгновенное.
+const Tile = React.memo(function Tile({ item, qty, width, onAdd, onRemove, label, removeLabel, shown }: { item: MenuItem; qty: number; width: number; onAdd: (id: number) => void; onRemove: (id: number) => void; label: string; removeLabel: string; shown: boolean }) {
   const c = tint(item.tint);
   const on = qty > 0;
   const b = width < 150 ? 28 : 32; // на узком телефоне «−» и количество чуть меньше, чтобы не наезжали на иконку блюда
   return (
-    <View style={{ width }}>
+    <View style={{ width, display: shown ? 'flex' : 'none' }}>
       <PressableScale
         scaleTo={0.95}
         feedback="tap"
-        onPress={onAdd}
+        onPress={() => onAdd(item.id)}
         accessibilityRole="button"
         accessibilityLabel={`${label}, ${money(item.price)}${qty ? `, ×${qty}` : ''}`}
         style={[{ height: 122, borderRadius: 20, backgroundColor: colors.card, borderWidth: 2, borderColor: on ? colors.coral : colors.card, padding: 12 }, shadow.card()]}
@@ -57,7 +59,7 @@ function Tile({ item, qty, width, onAdd, onRemove, label, removeLabel }: { item:
       {on ? (
         <Animated.View entering={motion.pop()} exiting={motion.popOut()} style={{ position: 'absolute', top: 12, right: 12, flexDirection: 'row', alignItems: 'center', gap: b === 32 ? 6 : 4 }}>
           <PressableScale
-            onPress={onRemove}
+            onPress={() => onRemove(item.id)}
             scaleTo={0.85}
             feedback="tap"
             hitSlop={8}
@@ -76,7 +78,7 @@ function Tile({ item, qty, width, onAdd, onRemove, label, removeLabel }: { item:
       ) : null}
     </View>
   );
-}
+});
 
 export default function PosScreen() {
   const { t, lang, name, menu, categories, lowProducts, user, shift, summary, cart, add, dec, cartCount, cartTotal, cartLines, orderNo, clearCart, orderType, setOrderType, logout } = useApp();
@@ -98,10 +100,12 @@ export default function PosScreen() {
   // В чипах — только категории, где есть блюда в продаже
   const cats = useMemo(() => categories.filter((c) => menu.some((m) => m.cat === c.id && !m.hidden)), [categories, menu]);
   const activeCat = cat === 'all' || cats.some((c) => c.id === cat) ? cat : 'all'; // категория опустела — показываем все
+  const onSale = useMemo(() => menu.filter((m) => !m.hidden), [menu]);
   const items = useMemo(() => {
     const qq = q.trim().toLowerCase();
-    return menu.filter((m) => !m.hidden && (activeCat === 'all' || m.cat === activeCat) && (!qq || name(m).toLowerCase().includes(qq)));
-  }, [activeCat, q, name, menu]);
+    return onSale.filter((m) => (activeCat === 'all' || m.cat === activeCat) && (!qq || name(m).toLowerCase().includes(qq)));
+  }, [activeCat, q, name, onSale]);
+  const shownIds = useMemo(() => new Set(items.map((m) => m.id)), [items]);
 
   // Если кассир не вошёл или смена не открыта — назад
   useEffect(() => {
@@ -217,8 +221,8 @@ export default function PosScreen() {
   const grid = (
     <ScrollView contentContainerStyle={{ paddingHorizontal: sidePad, paddingTop: 14, paddingBottom: wide ? 24 : 116 + insets.bottom }} keyboardShouldPersistTaps="handled">
       <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap }}>
-        {items.map((m) => (
-          <Tile key={m.id} item={m} qty={cart[m.id] ?? 0} width={tileW} label={name(m)} removeLabel={t('pos.removeOne')} onAdd={() => add(m.id)} onRemove={() => dec(m.id)} />
+        {onSale.map((m) => (
+          <Tile key={m.id} item={m} qty={cart[m.id] ?? 0} width={tileW} label={name(m)} removeLabel={t('pos.removeOne')} onAdd={add} onRemove={dec} shown={shownIds.has(m.id)} />
         ))}
       </View>
       {items.length === 0 ? (
