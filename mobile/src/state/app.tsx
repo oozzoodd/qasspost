@@ -5,6 +5,7 @@ import { load, save } from '@/lib/storage';
 import { strings, type Lang, type StrKey } from '@/i18n/strings';
 import { demoCategories, demoMenu, demoProducts, demoRecipes, staff as demoStaff, venue as demoVenue, type Category, type MenuItem, type Product, type Staff } from '@/data/demo';
 import { api, ApiError, type LoginRes } from '@/lib/api';
+import { fetchCatalog, type Catalog } from './catalog';
 import { checkPin, fetchDevice, issueOf, pinMatchesLocal, staffFromDevice, whoseServerPin, type AccountIssue, type Session } from './account';
 import { notifyNow, remindCount } from '@/lib/notify';
 import { dropPhoto } from '@/lib/photos';
@@ -51,6 +52,7 @@ export type StockMove = {
   by: number; // кто
   orderNo?: number;
   note?: string;
+  synced?: boolean; // true — уже учтено на сервере; пока нет — прибавляется к остаткам с сервера
 };
 export type StockPeriod = 'day' | 'week' | 'month';
 export type StockSettings = { period: StockPeriod; lastCount: number | null; notify: boolean };
@@ -194,14 +196,27 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   const [accountIssue, setAccountIssue] = useState<AccountIssue>(null);
   const [online, setOnline] = useState<boolean | null>(null);
   const sessionRef = useRef<Session | null>(null); // свежая сессия для асинхронных запросов
+  // Меню, категории или продукты изменили на кассе, а на сервер это ещё не ушло —
+  // тогда меню с сервера не загружаем поверх, чтобы не потерять правки
+  const [catalogDirty, setCatalogDirty] = useState(false);
+  const latest = useRef<{ menu: MenuItem[]; moves: StockMove[]; dirty: boolean }>({ menu: demoMenu, moves: [], dirty: false });
+  useEffect(() => {
+    latest.current = { menu, moves, dirty: catalogDirty };
+  }, [menu, moves, catalogDirty]);
 
   // Загружаем сохранённое с устройства при запуске
   useEffect(() => {
     (async () => {
-      const [ses, dm, cs] = await Promise.all([load<Session | null>('session', null), load<boolean | null>('demo', null), load<Staff[]>('staff', [])]);
+      const [ses, dm, cs, dirty] = await Promise.all([
+        load<Session | null>('session', null),
+        load<boolean | null>('demo', null),
+        load<Staff[]>('staff', []),
+        load<boolean>('catalogDirty', false),
+      ]);
       sessionRef.current = ses;
       setSession(ses);
       setCloudStaff(cs);
+      setCatalogDirty(dirty);
       const [l, th, ob, u, s, n, o, h, m, c, pr, mv, st, seeded] = await Promise.all([
         load<Lang | null>('lang', null),
         load<ThemeName>('theme', 'light'),
@@ -284,14 +299,50 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     [lang, menu]
   );
 
-  const writeMenu = useCallback((next: MenuItem[]) => {
-    setMenu(next);
-    save('menu', next);
+  // Правка меню или склада на подключённой кассе
+  const markDirty = useCallback(() => {
+    if (!sessionRef.current) return;
+    setCatalogDirty(true);
+    save('catalogDirty', true);
   }, []);
-  const writeCats = useCallback((next: Category[]) => {
-    setCategories(next);
-    save('cats', next);
+
+  // Меню, категории и склад с сервера. fresh — другая точка: фото и движения старой не переносим.
+  const applyCatalog = useCallback((c: Catalog, fresh: boolean) => {
+    const { menu: old, moves: mv } = latest.current;
+    // фото блюд хранятся только на этом телефоне — оставляем их у тех же блюд
+    const photos = new Map(fresh ? [] : old.filter((m) => m.photo).map((m) => [m.id, m.photo!] as const));
+    for (const m of old) if (m.photo && (fresh || !c.menu.some((x) => x.id === m.id))) dropPhoto(m.photo);
+    const nextMenu = c.menu.map((m) => (photos.has(m.id) ? { ...m, photo: photos.get(m.id) } : m));
+    // к остаткам с сервера прибавляем движения, которые сервер ещё не видел (продажи без интернета и т.п.)
+    const pending = new Map<number, number>();
+    if (!fresh) for (const m of mv) if (!m.synced) pending.set(m.productId, (pending.get(m.productId) ?? 0) + m.delta);
+    const nextProducts = c.products.map((p) => (pending.has(p.id) ? { ...p, qty: Math.max(0, Math.round((p.qty + pending.get(p.id)!) * 1000) / 1000) } : p));
+    setMenu(nextMenu);
+    save('menu', nextMenu);
+    setCategories(c.categories);
+    save('cats', c.categories);
+    setProducts(nextProducts);
+    save('products', nextProducts);
+    setCatalogDirty(false);
+    save('catalogDirty', false);
   }, []);
+
+  const writeMenu = useCallback(
+    (next: MenuItem[]) => {
+      setMenu(next);
+      save('menu', next);
+      markDirty();
+    },
+    [markDirty]
+  );
+  const writeCats = useCallback(
+    (next: Category[]) => {
+      setCategories(next);
+      save('cats', next);
+      markDirty();
+    },
+    [markDirty]
+  );
 
   const saveDish = useCallback(
     (d: Omit<MenuItem, 'id'> & { id?: number }) => {
@@ -376,13 +427,17 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       save('staff', list);
       setAccountIssue(null);
       setOnline(true);
+      if (!latest.current.dirty) {
+        const c = await fetchCatalog(token);
+        if (sessionRef.current?.token === token && !latest.current.dirty) applyCatalog(c, false);
+      }
     } catch (e) {
       if (e instanceof ApiError && e.offline) return setOnline(false);
       setOnline(true);
       const issue = issueOf(e);
       if (issue) setAccountIssue(issue);
     }
-  }, [writeSession]);
+  }, [writeSession, applyCatalog]);
 
   useEffect(() => {
     if (hydrated && session) refreshAccount();
@@ -407,10 +462,18 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       setAdminId(null);
       setCart({});
       save('staffToken', null);
-      // та же точка (вошли заново) — смена и неотправленные чеки остаются на месте
+      // та же точка (вошли заново) — смена, неотправленные чеки и правки меню остаются на месте
       const prev = await load<number | null>('dataOf', null);
       save('dataOf', d.venue.id);
-      if (prev === d.venue.id) return;
+      const same = prev === d.venue.id;
+      if (!same || !latest.current.dirty) {
+        try {
+          applyCatalog(await fetchCatalog(token), !same);
+        } catch {
+          // меню подтянется при следующем запуске
+        }
+      }
+      if (same) return;
       setShift(null);
       save('shift', null);
       setOrders([]);
@@ -420,7 +483,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       setMoves([]);
       save('moves', []);
     },
-    [writeSession]
+    [writeSession, applyCatalog]
   );
 
   const connect = useCallback(
@@ -573,9 +636,10 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       const old = p.id != null ? products.find((x) => x.id === p.id) : undefined;
       const prod: Product = { ...p, qty: round3(p.qty), min: round3(p.min), id: p.id ?? Math.max(0, ...products.map((x) => x.id)) + 1 };
       writeProducts(old ? products.map((x) => (x.id === prod.id ? prod : x)) : [...products, prod]);
+      markDirty();
       return prod;
     },
-    [products, writeProducts]
+    [products, writeProducts, markDirty]
   );
   const deleteProduct = useCallback(
     (id: number) => {

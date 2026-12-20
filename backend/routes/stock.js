@@ -325,6 +325,20 @@ router.delete('/:id', requireRole('owner', 'admin'), async (req, res) => {
 
 // ── Тех.карты ──────────────────────────────────────────────
 
+// GET /stock/recipes — все техкарты точки одним списком (мобильное приложение хранит их у себя).
+// Без проверки тарифа: в приложении техкарты есть у всех, а чтение ничего не меняет.
+router.get('/recipes', async (req, res) => {
+  const r = await pool.query(
+    `SELECT r.id, r.menu_item_id, r.ingredient_id, r.grams
+     FROM recipes r
+     JOIN menu_items m ON m.id = r.menu_item_id AND m.venue_id = $1
+     JOIN ingredients i ON i.id = r.ingredient_id AND i.venue_id = $1
+     ORDER BY r.menu_item_id, r.id`,
+    [req.user.venueId]
+  );
+  res.json(r.rows);
+});
+
 // GET /stock/recipes/:menuItemId — состав блюда (проверяем venue_id)
 router.get('/recipes/:menuItemId', async (req, res) => {
   // Без техкарт в тарифе состава нет: блюдо продаётся без списания
