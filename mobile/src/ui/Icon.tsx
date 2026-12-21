@@ -57,6 +57,7 @@ const paths = {
   camera: 'M4 8h3l2-3h6l2 3h3v11H4zM12 10.5a3 3 0 1 0 0 6 3 3 0 0 0 0-6z',
   image: 'M4 5h16v14H4zM4 16l5-5 4 4 2-2 5 5M15.5 8.5h.01',
   folder: 'M3 6h6l2 2h10v11H3z',
+  chart: 'M4 20h16M7 16v-5M12 16V7M17 16v-8',
 } as const;
 
 export type IconName = keyof typeof paths;

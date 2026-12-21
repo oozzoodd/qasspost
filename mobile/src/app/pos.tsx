@@ -137,6 +137,8 @@ export default function PosScreen() {
         { icon: 'menu', label: t('menu.menu'), value: String(menu.length), onPress: () => router.push('/menu') },
         { icon: 'box', label: t('menu.stock'), value: lowProducts.length ? String(lowProducts.length) : undefined, warn: lowProducts.length > 0, onPress: () => router.push('/stock') },
         { icon: 'receipt', label: t('menu.receipts'), value: String(summary?.orders.length ?? 0), onPress: () => router.push('/receipts') },
+        // отчёт по всей точке — только владельцу на подключённой кассе
+        ...(mode === 'cloud' && user.role === 'owner' ? [{ icon: 'chart' as const, label: t('menu.report'), onPress: () => router.push('/report') }] : []),
         { icon: 'lock', label: t('menu.close'), onPress: () => router.push('/shift-close'), tone: 'danger' },
         {
           icon: 'user',

@@ -4,6 +4,7 @@ const { requireAuth, requireRole, requireFeature, hasFeature } = require('../mid
 const { isValidPin, hashPin, findByPin } = require('../utils/pin');
 const { TZ_DAY_START, localToStored } = require('../utils/time');
 const { COMPLETED_ORDER_SQL, closeShiftRow } = require('../utils/shifts');
+const { partsOf } = require('../utils/pay');
 
 const router = express.Router();
 router.use(requireAuth);
@@ -748,6 +749,12 @@ router.post('/:id/cancel', requireRole('owner', 'admin'), async (req, res) => {
        WHERE id = $4 AND venue_id = $5
        RETURNING *`,
       [req.user.staffId, reason || null, foodPrepared, orderId, req.user.venueId]
+    );
+    // в историю изменений чеков (отчёт владельца в приложении)
+    await client.query(
+      `INSERT INTO order_changes (venue_id, order_id, action, by_staff_id, before)
+       VALUES ($1,$2,'cancel',$3,$4)`,
+      [req.user.venueId, orderId, req.user.staffId || null, JSON.stringify({ items: order.items_json, total: order.total, parts: partsOf(order) })]
     );
 
     await client.query('COMMIT');

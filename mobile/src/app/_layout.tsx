@@ -47,6 +47,8 @@ function Navigator() {
       <Stack.Screen name="index" />
       <Stack.Screen name="welcome" />
       <Stack.Screen name="connect" options={{ animation: 'fade' }} />
+      <Stack.Screen name="device" options={{ animation: 'fade' }} />
+      <Stack.Screen name="report" options={{ animation: 'slide_from_right' }} />
       <Stack.Screen name="login" options={{ animation: 'fade' }} />
       <Stack.Screen name="shift-open" options={{ animation: 'slide_from_right' }} />
       <Stack.Screen name="pos" options={{ animation: 'fade', gestureEnabled: false }} />

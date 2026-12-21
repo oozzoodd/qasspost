@@ -128,6 +128,9 @@ type Ctx = {
 
   // Аккаунт: касса подключена к аккаунту владельца (cloud) или работает в демо-режиме
   mode: 'cloud' | 'demo' | null;
+  // Подключённое устройство: касса точки или телефон владельца (только отчёт). null — ещё не выбрали.
+  device: 'pos' | 'owner' | null;
+  setDevice: (d: 'pos' | 'owner') => void;
   session: Session | null;
   accountIssue: AccountIssue;
   online: boolean | null; // null — ещё не проверяли
@@ -196,6 +199,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   const [adminId, setAdminId] = useState<number | null>(null);
   const [session, setSession] = useState<Session | null>(null);
   const [demo, setDemo] = useState(false);
+  const [device, setDeviceState] = useState<'pos' | 'owner' | null>(null);
   const [cloudStaff, setCloudStaff] = useState<Staff[]>([]);
   const [accountIssue, setAccountIssue] = useState<AccountIssue>(null);
   const [online, setOnline] = useState<boolean | null>(null);
@@ -212,12 +216,15 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   // Загружаем сохранённое с устройства при запуске
   useEffect(() => {
     (async () => {
-      const [ses, dm, cs, queue] = await Promise.all([
+      const [ses, dm, cs, queue, dev] = await Promise.all([
         load<Session | null>('session', null),
         load<boolean | null>('demo', null),
         load<Staff[]>('staff', []),
         load<Op[]>('outbox', []),
+        load<'pos' | 'owner' | null>('device', null),
       ]);
+      // касса, подключённая до выбора режима, остаётся кассой
+      setDeviceState(dev ?? (ses ? 'pos' : null));
       sessionRef.current = ses;
       setSession(ses);
       setCloudStaff(cs);
@@ -637,6 +644,10 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     },
     [link]
   );
+  const setDevice = useCallback((d: 'pos' | 'owner') => {
+    setDeviceState(d);
+    save('device', d);
+  }, []);
   const startDemo = useCallback(() => {
     setDemo(true);
     save('demo', true);
@@ -644,6 +655,8 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   // Отключить кассу от аккаунта (например, отдать телефон другой точке)
   const disconnect = useCallback(() => {
     writeSession(null);
+    setDeviceState(null);
+    save('device', null);
     setCloudStaff([]);
     save('staff', null);
     setDemo(false);
@@ -1042,6 +1055,8 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     applyCount,
     setStock,
     mode,
+    device,
+    setDevice,
     session,
     accountIssue,
     online,

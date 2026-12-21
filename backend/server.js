@@ -12,6 +12,7 @@ const stockRoutes = require('./routes/stock');
 const ordersRoutes = require('./routes/orders');
 const adminRoutes = require('./routes/admin');
 const syncRoutes = require('./routes/sync');
+const ownerRoutes = require('./routes/owner');
 const migrate = require('./db/migrate');
 const { publicPlans, TRIAL_DAYS } = require('./config/plans');
 const { publicSupport } = require('./config/support');
@@ -101,6 +102,7 @@ app.use('/stock', stockRoutes);
 app.use('/orders', ordersRoutes);
 app.use('/admin', adminRoutes);
 app.use('/sync', syncRoutes);
+app.use('/owner', ownerRoutes);
 
 // 404
 app.use((req, res) => res.status(404).json({ error: 'Маршрут не найден' }));

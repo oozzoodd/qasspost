@@ -17,6 +17,7 @@ const express = require('express');
 const pool = require('../db/pool');
 const { requireAuth, requireRole } = require('../middleware/auth');
 const { closeShiftRow } = require('../utils/shifts');
+const { partsOf } = require('../utils/pay');
 
 const router = express.Router();
 router.use(requireAuth);
@@ -283,21 +284,25 @@ const handlers = {
 
   // Админ удалил чек на кассе. Склад касса вернула сама движением «возврат».
   async 'order.cancel'(db, venueId, op) {
-    const id = await lookup(db, venueId, 'order', op.order);
-    if (!id) return;
+    const order = await rowOf(db, 'orders', venueId, await lookup(db, venueId, 'order', op.order));
+    if (!order || order.status === 'cancelled') return;
+    const by = await staffId(db, venueId, op.by);
     await db.query(
       `UPDATE orders SET status = 'cancelled', cancelled_at = ${TS(1)}, cancelled_by = $2,
          cancel_reason = COALESCE(cancel_reason, 'Удалён на кассе'), cancel_food_prepared = false
-       WHERE id = $3 AND venue_id = $4 AND status IS DISTINCT FROM 'cancelled'`,
-      [ms(op.at), await staffId(db, venueId, op.by), id, venueId]
+       WHERE id = $3`,
+      [ms(op.at), by, order.id]
     );
+    await logChange(db, venueId, order, 'cancel', by, null, op.at);
   },
 
   // Админ изменил чек на кассе: новые позиции и оплата
   async 'order.edit'(db, venueId, op) {
-    const id = await lookup(db, venueId, 'order', op.order);
-    if (!id) return;
+    const order = await rowOf(db, 'orders', venueId, await lookup(db, venueId, 'order', op.order));
+    if (!order) return;
+    const id = order.id;
     const sale = await orderFields(db, venueId, op);
+    await logChange(db, venueId, order, 'edit', await staffId(db, venueId, op.by), { items: sale.items, total: sale.total, parts: sale.parts }, op.at);
     await db.query(
       `UPDATE orders SET total = $1, pay_method = $2, cash_amount = $3, card_amount = $4, items_json = $5,
          cash_received = $6, pay_parts = $7
@@ -306,6 +311,16 @@ const handlers = {
     );
   },
 };
+
+// История изменений чека для отчёта владельца
+async function logChange(db, venueId, order, action, by, after, at) {
+  const before = { items: order.items_json, total: order.total, parts: partsOf(order) };
+  await db.query(
+    `INSERT INTO order_changes (venue_id, order_id, action, by_staff_id, before, after, created_at)
+     VALUES ($1,$2,$3,$4,$5,$6,${TS(7)})`,
+    [venueId, order.id, action, by, JSON.stringify(before), after ? JSON.stringify(after) : null, ms(at)]
+  );
+}
 
 // Смена по uid кассы: найденная, текущая открытая или новая
 async function shiftFor(db, venueId, uid, at, staff, cashStart) {
