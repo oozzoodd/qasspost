@@ -1,6 +1,6 @@
 // Экран 3: открытие смены — сколько наличных в кассе на начало дня.
 import React, { useEffect, useRef, useState } from 'react';
-import { View, ScrollView } from 'react-native';
+import { View } from 'react-native';
 import { router } from 'expo-router';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import Animated from 'react-native-reanimated';
@@ -9,16 +9,17 @@ import { motion } from '@/theme/motion';
 import { useApp } from '@/state/app';
 import { longDate } from '@/i18n/strings';
 import { Txt } from '@/ui/Txt';
-import { Icon } from '@/ui/Icon';
+import { Icon, type IconName } from '@/ui/Icon';
 import { Button } from '@/ui/Button';
 import { MoneyInput } from '@/ui/MoneyInput';
 import { NetPill, tint } from '@/ui/parts';
 import { PressableScale } from '@/ui/PressableScale';
+import { KeyboardScroll } from '@/ui/KeyboardScroll';
 
 const pad = (n: number) => String(n).padStart(2, '0');
 
 export default function ShiftOpenScreen() {
-  const { t, name, user, openShift, lang, logout, online, netLabel } = useApp();
+  const { t, name, user, openShift, lang, logout, online, netLabel, mode } = useApp();
   const [now, setNow] = useState(new Date());
   const [cash, setCash] = useState<number | null>(200000);
   const opening = useRef(false);
@@ -33,10 +34,17 @@ export default function ShiftOpenScreen() {
   const greet = h >= 5 && h < 12 ? 'shift.morning' : h >= 12 && h < 18 ? 'shift.day' : 'shift.evening';
   const c = tint(user.tint);
   const quick = [0, 100000, 200000, 500000];
+  // Посмотреть отчёт или поправить меню и склад можно и без смены (например, владельцу ночью)
+  const noShift: { icon: IconName; label: string; go: '/report' | '/menu' | '/stock' | '/settings' }[] = [
+    ...(mode === 'cloud' && user.role === 'owner' ? [{ icon: 'chart' as const, label: t('menu.report'), go: '/report' as const }] : []),
+    { icon: 'menu', label: t('menu.menu'), go: '/menu' },
+    { icon: 'box', label: t('menu.stock'), go: '/stock' },
+    { icon: 'settings', label: t('set.title'), go: '/settings' },
+  ];
 
   return (
     <SafeAreaView style={{ flex: 1, backgroundColor: colors.bg }}>
-      <ScrollView contentContainerStyle={{ flexGrow: 1, padding: 20, paddingBottom: 22, width: '100%', maxWidth: 560, alignSelf: 'center' }} keyboardShouldPersistTaps="handled">
+      <KeyboardScroll contentContainerStyle={{ flexGrow: 1, padding: 20, paddingBottom: 22, width: '100%', maxWidth: 560, alignSelf: 'center' }} keyboardShouldPersistTaps="handled">
         <View style={{ flexDirection: 'row', alignItems: 'center', gap: 12 }}>
           <PressableScale
             onPress={() => {
@@ -114,6 +122,28 @@ export default function ShiftOpenScreen() {
           </View>
         </Animated.View>
 
+        <Animated.View entering={motion.enter(180)} style={{ marginTop: 20, gap: 10 }}>
+          <Txt v="bold" size={13} color={colors.muted}>
+            {t('shift.without')}
+          </Txt>
+          <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
+            {noShift.map((x) => (
+              <PressableScale
+                key={x.go}
+                onPress={() => router.push(x.go)}
+                scaleTo={0.97}
+                accessibilityRole="button"
+                style={{ flexGrow: 1, flexBasis: '45%', height: 52, borderRadius: 16, borderWidth: 1, borderColor: colors.line, backgroundColor: colors.card, flexDirection: 'row', alignItems: 'center', gap: 10, paddingHorizontal: 14 }}
+              >
+                <Icon name={x.icon} size={20} />
+                <Txt v="bold" size={14} style={{ flex: 1 }} numberOfLines={1}>
+                  {x.label}
+                </Txt>
+              </PressableScale>
+            ))}
+          </View>
+        </Animated.View>
+
         <View style={{ marginTop: 'auto', paddingTop: 22 }}>
           <Button
             title={t('shift.open')}
@@ -126,7 +156,7 @@ export default function ShiftOpenScreen() {
             }}
           />
         </View>
-      </ScrollView>
+      </KeyboardScroll>
     </SafeAreaView>
   );
 }

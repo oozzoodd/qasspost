@@ -77,3 +77,38 @@ export function stockQty(serverUnit: string, base: number): { qty: number; unit:
   if (serverUnit === 'pcs') return { qty: base, unit: 'pcs' };
   return { qty: base / 1000, unit: serverUnit === 'ml' || serverUnit === 'l' ? 'l' : 'kg' };
 }
+
+// Одна смена целиком: время, итоги, наличные и все чеки (GET /owner/shifts/:id)
+export type ShiftOrder = {
+  id: number;
+  no: number | null;
+  at: number;
+  staffName: string | null;
+  total: number;
+  parts: { method: string; amount: number }[];
+  cashReceived: number | null;
+  items: { name: string; nameUz: string; qty: number; price: number }[];
+  cancelled: { at: number | null; byName: string | null; reason: string | null } | null;
+  changes: { action: 'edit' | 'cancel'; at: number; byName: string | null; before: { total: number }; after: { total: number } | null }[];
+};
+export type ShiftDetail = {
+  id: number;
+  staffName: string | null;
+  openedAt: number;
+  closedAt: number | null;
+  revenue: number;
+  count: number;
+  avg: number;
+  byMethod: Record<'cash' | 'card' | 'click' | 'payme', number>;
+  cancelled: number;
+  edited: number;
+  cash: { start: number | null; sales: number; expected: number | null; actual: number | null };
+  orders: ShiftOrder[];
+};
+
+export async function fetchShift(token: string, id: number): Promise<ShiftDetail> {
+  const data = await api<ShiftDetail>(`/owner/shifts/${id}`, { token, timeout: 15000 });
+  save(`shift:${id}`, data);
+  return data;
+}
+export const cachedShift = (id: number) => load<ShiftDetail | null>(`shift:${id}`, null);

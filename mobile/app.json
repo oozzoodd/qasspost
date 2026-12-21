@@ -2,6 +2,7 @@
   "expo": {
     "name": "Qasso",
     "slug": "qasso",
+    "owner": "qasso",
     "version": "0.1.0",
     "orientation": "default",
     "icon": "./assets/icon.png",
@@ -17,7 +18,8 @@
         "foregroundImage": "./assets/android-icon-foreground.png",
         "monochromeImage": "./assets/android-icon-monochrome.png"
       },
-      "predictiveBackGestureEnabled": false
+      "predictiveBackGestureEnabled": false,
+      "googleServicesFile": "./google-services.json"
     },
     "web": {
       "favicon": "./assets/favicon.png"
@@ -39,7 +41,8 @@
         "expo-image-picker",
         {
           "photosPermission": "Qasso uses your photos to show dishes in the menu.",
-          "cameraPermission": "Qasso uses the camera to take photos of dishes for the menu."
+          "cameraPermission": "Qasso uses the camera to take photos of dishes for the menu.",
+          "microphonePermission": false
         }
       ],
       [
@@ -53,6 +56,11 @@
     "backgroundColor": "#F5F3EE",
     "experiments": {
       "typedRoutes": true
+    },
+    "extra": {
+      "eas": {
+        "projectId": "e13fb3a3-0a6e-44cb-bd14-60e5a9d4982a"
+      }
     }
   }
 }

@@ -2,7 +2,7 @@
 // По каждому продукту вводят, сколько есть на самом деле. Пустое поле — продукт не трогаем.
 // После сохранения остатки исправляются, разница пишется в движения, дата пересчёта обновляется.
 import React, { useEffect, useRef, useState } from 'react';
-import { View, ScrollView, KeyboardAvoidingView, Platform } from 'react-native';
+import { View } from 'react-native';
 import { router } from 'expo-router';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { colors, shadow } from '@/theme/tokens';
@@ -14,6 +14,7 @@ import { Icon } from '@/ui/Icon';
 import { Button } from '@/ui/Button';
 import { QtyInput } from '@/ui/QtyInput';
 import { PressableScale } from '@/ui/PressableScale';
+import { KeyboardScroll } from '@/ui/KeyboardScroll';
 
 export default function StockCountScreen() {
   const { t, name, products, admin, applyCount } = useApp();
@@ -51,8 +52,8 @@ export default function StockCountScreen() {
 
   return (
     <SafeAreaView style={{ flex: 1, backgroundColor: colors.bg }}>
-      <KeyboardAvoidingView style={{ flex: 1 }} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
-        <ScrollView contentContainerStyle={{ padding: 16, paddingBottom: 24, width: '100%', maxWidth: 640, alignSelf: 'center' }} keyboardShouldPersistTaps="handled">
+      <>
+        <KeyboardScroll contentContainerStyle={{ padding: 16, paddingBottom: 24, width: '100%', maxWidth: 640, alignSelf: 'center' }} keyboardShouldPersistTaps="handled">
           <View style={{ flexDirection: 'row', alignItems: 'center', gap: 12 }}>
             <PressableScale onPress={() => router.back()} accessibilityLabel={t('back')} style={{ width: 46, height: 46, borderRadius: 15, borderWidth: 1, borderColor: colors.lineStrong, backgroundColor: colors.card, alignItems: 'center', justifyContent: 'center' }}>
               <Icon name="back" size={22} stroke={2.4} />
@@ -118,8 +119,8 @@ export default function StockCountScreen() {
             onPress={finish}
             style={{ marginTop: 16 }}
           />
-        </ScrollView>
-      </KeyboardAvoidingView>
+        </KeyboardScroll>
+      </>
     </SafeAreaView>
   );
 }

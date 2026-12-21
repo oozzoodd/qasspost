@@ -5,6 +5,7 @@ const { isValidPin, hashPin, findByPin } = require('../utils/pin');
 const { TZ_DAY_START, localToStored } = require('../utils/time');
 const { COMPLETED_ORDER_SQL, closeShiftRow } = require('../utils/shifts');
 const { partsOf } = require('../utils/pay');
+const { notifyOwner, shiftClosedEvent, staffName } = require('../utils/push');
 
 const router = express.Router();
 router.use(requireAuth);
@@ -68,9 +69,11 @@ router.post('/shift/close', async (req, res) => {
     const shift = shiftRes.rows[0];
     const closeTimeRes = await client.query('SELECT NOW() AS closed_at');
     const closed = await closeShiftRow(client, req.user.venueId, shift, closeTimeRes.rows[0].closed_at);
+    const event = await shiftClosedEvent(client, closed);
 
     await client.query('COMMIT');
     res.json(closed);
+    notifyOwner(req.user.venueId, [event]);
   } catch (err) {
     await client.query('ROLLBACK');
     console.error(err);
@@ -756,9 +759,11 @@ router.post('/:id/cancel', requireRole('owner', 'admin'), async (req, res) => {
        VALUES ($1,$2,'cancel',$3,$4)`,
       [req.user.venueId, orderId, req.user.staffId || null, JSON.stringify({ items: order.items_json, total: order.total, parts: partsOf(order) })]
     );
+    const cancelEvent = { type: 'order_cancelled', no: order.order_no, total: order.total, byName: await staffName(client, req.user.staffId) };
 
     await client.query('COMMIT');
     res.json(cancelledRes.rows[0]);
+    notifyOwner(req.user.venueId, [cancelEvent]);
   } catch (err) {
     await client.query('ROLLBACK');
     console.error(err);

@@ -63,6 +63,11 @@ export default function LoginScreen() {
   useEffect(() => {
     refreshAccount();
   }, [refreshAccount]);
+  // Касса не подключена к аккаунту (например, её только что отключили) — вход по PIN тут не нужен:
+  // стартовый экран отправит на подключение. Иначе показались бы демо-сотрудники.
+  useEffect(() => {
+    if (!mode) router.replace('/');
+  }, [mode]);
   const [pin, setPin] = useState('');
   const [state, setState] = useState<'idle' | 'error' | 'ok'>('idle');
   const busy = useRef(false); // пока проверяем PIN, новые нажатия не принимаем

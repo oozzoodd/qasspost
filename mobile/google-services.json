@@ -1,0 +1,29 @@
+{
+  "project_info": {
+    "project_number": "53278846145",
+    "project_id": "qasso-e91f2",
+    "storage_bucket": "qasso-e91f2.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:53278846145:android:0c00c46b111627af317840",
+        "android_client_info": {
+          "package_name": "uz.qasso.app"
+        }
+      },
+      "oauth_client": [],
+      "api_key": [
+        {
+          "current_key": "AIzaSyBD-P66n00T0AwCAz0EMvD9EoplRNVlTuA"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": []
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}

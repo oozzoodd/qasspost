@@ -1,6 +1,6 @@
 // Экран 13: блюдо — добавление или изменение (на телефоне). Только для админа.
 import React, { useEffect } from 'react';
-import { View, ScrollView, KeyboardAvoidingView, Platform } from 'react-native';
+import { View } from 'react-native';
 import { router, useLocalSearchParams } from 'expo-router';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { colors } from '@/theme/tokens';
@@ -9,6 +9,7 @@ import { Txt } from '@/ui/Txt';
 import { Icon } from '@/ui/Icon';
 import { PressableScale } from '@/ui/PressableScale';
 import { DishEditor } from '@/ui/DishEditor';
+import { KeyboardScroll } from '@/ui/KeyboardScroll';
 
 export default function DishScreen() {
   const { t, name, admin } = useApp();
@@ -22,8 +23,8 @@ export default function DishScreen() {
 
   return (
     <SafeAreaView style={{ flex: 1, backgroundColor: colors.bg }}>
-      <KeyboardAvoidingView style={{ flex: 1 }} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
-        <ScrollView contentContainerStyle={{ padding: 16, paddingBottom: 28, width: '100%', maxWidth: 560, alignSelf: 'center' }} keyboardShouldPersistTaps="handled">
+      <>
+        <KeyboardScroll contentContainerStyle={{ padding: 16, paddingBottom: 28, width: '100%', maxWidth: 560, alignSelf: 'center' }} keyboardShouldPersistTaps="handled">
           <View style={{ flexDirection: 'row', alignItems: 'center', gap: 12, marginBottom: 14 }}>
             <PressableScale onPress={() => router.back()} accessibilityLabel={t('back')} style={{ width: 46, height: 46, borderRadius: 15, borderWidth: 1, borderColor: colors.lineStrong, backgroundColor: colors.card, alignItems: 'center', justifyContent: 'center' }}>
               <Icon name="back" size={22} stroke={2.4} />
@@ -38,8 +39,8 @@ export default function DishScreen() {
             </View>
           </View>
           <DishEditor id={id} defaultCat={params.cat} onDone={() => router.back()} />
-        </ScrollView>
-      </KeyboardAvoidingView>
+        </KeyboardScroll>
+      </>
     </SafeAreaView>
   );
 }

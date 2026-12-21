@@ -17,6 +17,7 @@ import { Segmented } from '@/ui/Segmented';
 import { MoneyInput } from '@/ui/MoneyInput';
 import { Keypad } from '@/ui/parts';
 import { PressableScale } from '@/ui/PressableScale';
+import { KeyboardScroll } from '@/ui/KeyboardScroll';
 
 type Second = Exclude<PayMethod, 'cash'>;
 const methodIcon: Record<PayMethod, IconName> = { cash: 'cash', card: 'card', click: 'qr', payme: 'qr' };
@@ -300,7 +301,7 @@ export default function PayScreen() {
           </View>
         </SafeAreaView>
         <SafeAreaView edges={['top', 'right', 'bottom']} style={{ flex: 1 }}>
-          <ScrollView contentContainerStyle={{ flexGrow: 1, paddingHorizontal: 36, paddingVertical: 26 }} keyboardShouldPersistTaps="handled">
+          <KeyboardScroll contentContainerStyle={{ flexGrow: 1, paddingHorizontal: 36, paddingVertical: 26 }} keyboardShouldPersistTaps="handled">
             <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 16 }}>
               <Txt v="heavy" size={17} style={{ flexShrink: 1 }}>
                 {t('pay.method')}
@@ -317,7 +318,7 @@ export default function PayScreen() {
               ) : null}
             </View>
             <Button style={{ marginTop: 'auto' }} height={64} size={19} icon="check" title={t('pay.pay', { sum: money(total) })} disabled={!canPay} onPress={pay} />
-          </ScrollView>
+          </KeyboardScroll>
         </SafeAreaView>
       </View>
     );
@@ -325,7 +326,7 @@ export default function PayScreen() {
 
   return (
     <SafeAreaView style={{ flex: 1, backgroundColor: colors.bg }}>
-      <ScrollView contentContainerStyle={{ flexGrow: 1, padding: 16, paddingBottom: 20 }} keyboardShouldPersistTaps="handled">
+      <KeyboardScroll contentContainerStyle={{ flexGrow: 1, padding: 16, paddingBottom: 20 }} keyboardShouldPersistTaps="handled">
         <View style={{ flexDirection: 'row', alignItems: 'center', gap: 12 }}>
           {backBtn}
           <View style={{ flex: 1, minWidth: 0 }}>
@@ -361,7 +362,7 @@ export default function PayScreen() {
 
         <View style={{ flexGrow: 1, minHeight: 16 }} />
         <Button title={t('pay.pay', { sum: money(total) })} disabled={!canPay} onPress={pay} />
-      </ScrollView>
+      </KeyboardScroll>
     </SafeAreaView>
   );
 }

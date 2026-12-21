@@ -18,6 +18,7 @@ const pool = require('../db/pool');
 const { requireAuth, requireRole } = require('../middleware/auth');
 const { closeShiftRow } = require('../utils/shifts');
 const { partsOf } = require('../utils/pay');
+const { notifyOwner, lowStockEvent, shiftClosedEvent, staffName } = require('../utils/push');
 
 const router = express.Router();
 router.use(requireAuth);
@@ -225,7 +226,7 @@ const handlers = {
   },
 
   // Движение склада: продажа, возврат, приход или пересчёт. Остаток не уходит ниже нуля.
-  async move(db, venueId, op) {
+  async move(db, venueId, op, events) {
     const ing = await rowOf(db, 'ingredients', venueId, await lookup(db, venueId, 'product', op.productId));
     if (!ing) return; // продукт уже удалили — двигать нечего
     const delta = amount(op.delta);
@@ -235,6 +236,8 @@ const handlers = {
       'UPDATE ingredients SET stock_grams = GREATEST(stock_grams + $1, 0), updated_at = NOW() WHERE id = $2',
       [base, ing.id]
     );
+    const low = lowStockEvent(ing, base);
+    if (low) events.push(low);
     const at = ms(op.at);
     if (op.kind === 'in' && base > 0) {
       const unit = ing.unit === 'pcs' ? 'pcs' : appUnitClass(ing.unit);
@@ -258,12 +261,13 @@ const handlers = {
     await shiftFor(db, venueId, op.shift, op.at, op.staffId, op.cashStart);
   },
 
-  async 'shift.close'(db, venueId, op) {
+  async 'shift.close'(db, venueId, op, events) {
     const shift = await rowOf(db, 'shifts', venueId, await lookup(db, venueId, 'shift', op.shift));
     if (!shift || shift.closed_at) return;
     const t = await db.query(`SELECT GREATEST(${TS(1)}, $2::timestamp) AS closed_at`, [ms(op.at), shift.opened_at]);
     const cashActual = op.cashActual == null ? null : money(op.cashActual);
-    await closeShiftRow(db, venueId, shift, t.rows[0].closed_at, { cashActual });
+    const closed = await closeShiftRow(db, venueId, shift, t.rows[0].closed_at, { cashActual });
+    events.push(await shiftClosedEvent(db, closed));
   },
 
   // Чек. Цены — те, по которым продали на кассе; склад списан отдельными движениями.
@@ -283,7 +287,7 @@ const handlers = {
   },
 
   // Админ удалил чек на кассе. Склад касса вернула сама движением «возврат».
-  async 'order.cancel'(db, venueId, op) {
+  async 'order.cancel'(db, venueId, op, events) {
     const order = await rowOf(db, 'orders', venueId, await lookup(db, venueId, 'order', op.order));
     if (!order || order.status === 'cancelled') return;
     const by = await staffId(db, venueId, op.by);
@@ -294,15 +298,18 @@ const handlers = {
       [ms(op.at), by, order.id]
     );
     await logChange(db, venueId, order, 'cancel', by, null, op.at);
+    events.push({ type: 'order_cancelled', no: order.order_no, total: order.total, byName: await staffName(db, by) });
   },
 
   // Админ изменил чек на кассе: новые позиции и оплата
-  async 'order.edit'(db, venueId, op) {
+  async 'order.edit'(db, venueId, op, events) {
     const order = await rowOf(db, 'orders', venueId, await lookup(db, venueId, 'order', op.order));
     if (!order) return;
     const id = order.id;
     const sale = await orderFields(db, venueId, op);
-    await logChange(db, venueId, order, 'edit', await staffId(db, venueId, op.by), { items: sale.items, total: sale.total, parts: sale.parts }, op.at);
+    const by = await staffId(db, venueId, op.by);
+    await logChange(db, venueId, order, 'edit', by, { items: sale.items, total: sale.total, parts: sale.parts }, op.at);
+    if (sale.total !== order.total) events.push({ type: 'order_edited', no: order.order_no, before: order.total, after: sale.total, byName: await staffName(db, by) });
     await db.query(
       `UPDATE orders SET total = $1, pay_method = $2, cash_amount = $3, card_amount = $4, items_json = $5,
          cash_received = $6, pay_parts = $7
@@ -332,6 +339,10 @@ async function shiftFor(db, venueId, uid, at, staff, cashStart) {
     [venueId]
   );
   let id = open.rows[0]?.id;
+  if (id && cashStart != null) {
+    // касса подключилась к уже открытой смене — запоминаем, сколько наличных было на начало
+    await db.query('UPDATE shifts SET cash_start = COALESCE(cash_start, $1) WHERE id = $2', [money(cashStart), id]);
+  }
   if (!id) {
     const r = await db.query(
       `INSERT INTO shifts (venue_id, staff_id, opened_at, cash_start) VALUES ($1,$2,${TS(3)},$4) RETURNING id`,
@@ -390,6 +401,7 @@ router.post('/push', requireRole('owner'), async (req, res) => {
   const { venueId } = req.user;
   const ops = Array.isArray(req.body?.ops) ? req.body.ops.slice(0, MAX_OPS) : [];
   const results = [];
+  const events = []; // для уведомлений владельцу — только из принятых действий
   let stopped = false;
 
   for (const op of ops) {
@@ -406,9 +418,11 @@ router.post('/push', requireRole('owner'), async (req, res) => {
         continue;
       }
       if (!handler) throw new OpError('Неизвестное действие');
-      await handler(db, venueId, op);
+      const opEvents = [];
+      await handler(db, venueId, op, opEvents);
       await db.query('INSERT INTO sync_log (venue_id, uid) VALUES ($1,$2)', [venueId, uid]);
       await db.query('COMMIT');
+      events.push(...opEvents);
       results.push({ uid, ok: true });
     } catch (err) {
       await db.query('ROLLBACK').catch(() => {});
@@ -450,6 +464,7 @@ router.post('/push', requireRole('owner'), async (req, res) => {
   }
 
   res.json({ results, ids, ...(stopped ? { stopped: true } : {}) });
+  notifyOwner(venueId, events);
 });
 
 module.exports = router;

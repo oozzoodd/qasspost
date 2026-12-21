@@ -38,7 +38,7 @@ export default function StockScreen() {
   const [now] = useState(() => Date.now()); // время открытия экрана: для «пора пересчитать» и движений за неделю
 
   useEffect(() => {
-    if (!user) router.replace('/login');
+    if (!user) router.replace('/');
   }, [user]);
 
   const list = useMemo(() => {

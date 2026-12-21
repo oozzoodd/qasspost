@@ -2,7 +2,7 @@
 // Выручка и средний чек, разбивка по способам оплаты, переход к чекам смены,
 // пересчёт наличных (недостача / излишек) и кнопка «Закрыть смену» с подтверждением.
 import React, { useEffect, useRef, useState } from 'react';
-import { View, ScrollView, useWindowDimensions } from 'react-native';
+import { View, useWindowDimensions } from 'react-native';
 import { router } from 'expo-router';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import Animated from 'react-native-reanimated';
@@ -16,6 +16,7 @@ import { Button } from '@/ui/Button';
 import { MoneyInput } from '@/ui/MoneyInput';
 import { PressableScale } from '@/ui/PressableScale';
 import { haptic } from '@/lib/haptics';
+import { KeyboardScroll } from '@/ui/KeyboardScroll';
 
 const pad = (n: number) => String(n).padStart(2, '0');
 const hm = (d: Date) => `${pad(d.getHours())}:${pad(d.getMinutes())}`;
@@ -41,13 +42,15 @@ export default function ShiftCloseScreen() {
     return () => clearTimeout(id);
   }, [armed]);
   useEffect(() => {
-    if (!done && (!user || !shift)) router.replace('/login');
+    if (!done && (!user || !shift)) router.replace('/');
   }, [user, shift, done]);
 
   if (!user || !shift || !summary) return null;
 
   const color: Record<PayMethod, string> = { cash: colors.strong, card: colors.coral, click: colors.gold, payme: '#8FA0C2' };
   const diff = actual == null ? null : actual - summary.cashExpected;
+  // частая ошибка: вместо наличных вводят всю выручку (с картой, Click и Payme)
+  const wholeRevenue = actual != null && actual !== summary.cashExpected && summary.revenue !== summary.cashSales && (actual === summary.revenue || actual === summary.revenue + shift.cashStart);
 
   const onClose = () => {
     if (actual == null || closing.current) return;
@@ -72,7 +75,7 @@ export default function ShiftCloseScreen() {
 
   return (
     <SafeAreaView style={{ flex: 1, backgroundColor: colors.bg }}>
-      <ScrollView contentContainerStyle={{ flexGrow: 1, padding: 16, paddingBottom: 20, width: '100%', maxWidth: 560, alignSelf: 'center' }} keyboardShouldPersistTaps="handled">
+      <KeyboardScroll contentContainerStyle={{ flexGrow: 1, padding: 16, paddingBottom: 20, width: '100%', maxWidth: 560, alignSelf: 'center' }} keyboardShouldPersistTaps="handled">
         {/* Шапка */}
         <View style={{ flexDirection: 'row', alignItems: 'center', gap: 12 }}>
           <PressableScale onPress={() => router.back()} accessibilityLabel={t('back')} style={{ width: 46, height: 46, borderRadius: 15, borderWidth: 1, borderColor: colors.lineStrong, backgroundColor: colors.card, alignItems: 'center', justifyContent: 'center' }}>
@@ -193,11 +196,34 @@ export default function ShiftCloseScreen() {
             {t('close.actual')}
           </Txt>
           <MoneyInput value={actual} onChange={setActual} size={compact ? 20 : 22} height={56} unit={t('sum')} label={t('close.actual')} placeholder={money(summary.cashExpected)} error={diff != null && diff < 0} />
-          {diff == null ? (
-            <Txt size={13} color={colors.muted}>
-              {t('close.enter')}
-            </Txt>
-          ) : (
+          <Txt size={13} color={colors.muted}>
+            {t('close.enter')}
+          </Txt>
+          {wholeRevenue ? (
+            <Animated.View entering={motion.fade()} style={{ padding: 12, borderRadius: 12, gap: 10, backgroundColor: colors.blueSoft }}>
+              <View style={{ flexDirection: 'row', gap: 8 }}>
+                <Icon name="alert" size={16} stroke={2.4} color={colors.blueInk} />
+                <Txt v="bold" size={13} color={colors.blueInk} style={{ flex: 1 }}>
+                  {t('close.wholeRevenue', { sum: money(summary.cashExpected) })}
+                </Txt>
+              </View>
+              {/* одно нажатие — и в поле правильная сумма наличных */}
+              <PressableScale
+                onPress={() => {
+                  haptic.select();
+                  setActual(summary.cashExpected);
+                }}
+                scaleTo={0.97}
+                accessibilityRole="button"
+                style={{ height: 44, borderRadius: 12, backgroundColor: colors.blueInk, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 12 }}
+              >
+                <Txt v="heavy" size={14} color="#FFFFFF" numberOfLines={1}>
+                  {t('close.fixTo', { sum: money(summary.cashExpected) })}
+                </Txt>
+              </PressableScale>
+            </Animated.View>
+          ) : null}
+          {diff == null ? null : (
             <Animated.View
               key={diff === 0 ? 'ok' : diff < 0 ? 'short' : 'over'}
               entering={motion.fade()}
@@ -229,7 +255,7 @@ export default function ShiftCloseScreen() {
           disabled={actual == null}
           onPress={onClose}
         />
-      </ScrollView>
+      </KeyboardScroll>
     </SafeAreaView>
   );
 }

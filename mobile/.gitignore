@@ -39,3 +39,7 @@ yarn-error.*
 # generated native folders
 /ios
 /android
+
+# Секретный ключ Firebase для уведомлений (загружается в Expo, в репозиторий не кладём)
+*firebase-adminsdk*.json
+fcm-key*.json

@@ -37,7 +37,7 @@ export default function ReceiptsScreen() {
   const [toast, setToast] = useState<string | null>(null);
 
   useEffect(() => {
-    if (!user || !shift) router.replace('/login');
+    if (!user || !shift) router.replace('/');
   }, [user, shift]);
   useEffect(() => {
     if (armed == null) return;

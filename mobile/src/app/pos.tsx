@@ -24,7 +24,7 @@ const pad = (n: number) => String(n).padStart(2, '0');
 
 // Плитка блюда. memo — перерисовывается только когда меняется её количество или само блюдо.
 // shown — плитка создаётся один раз и при смене категории просто прячется: так переключение мгновенное.
-const Tile = React.memo(function Tile({ item, qty, width, onAdd, onRemove, label, removeLabel, shown }: { item: MenuItem; qty: number; width: number; onAdd: (id: number) => void; onRemove: (id: number) => void; label: string; removeLabel: string; shown: boolean }) {
+const Tile = React.memo(function Tile({ item, qty, width, onAdd, onRemove, label, removeLabel, addLabel, shown }: { item: MenuItem; qty: number; width: number; onAdd: (id: number) => void; onRemove: (id: number) => void; label: string; removeLabel: string; addLabel: string; shown: boolean }) {
   const c = tint(item.tint);
   const on = qty > 0;
   const b = width < 150 ? 28 : 32; // на узком телефоне «−» и количество чуть меньше, чтобы не наезжали на иконку блюда
@@ -70,11 +70,20 @@ const Tile = React.memo(function Tile({ item, qty, width, onAdd, onRemove, label
           >
             <Icon name="minus" size={b === 32 ? 18 : 16} color={colors.onStrong} stroke={2.8} />
           </PressableScale>
-          <View style={{ minWidth: b, height: b, paddingHorizontal: 7, borderRadius: b / 2, backgroundColor: colors.coral, alignItems: 'center', justifyContent: 'center' }}>
+          {/* кружок с количеством тоже прибавляет: на него нажимают интуитивно */}
+          <PressableScale
+            onPress={() => onAdd(item.id)}
+            scaleTo={0.85}
+            feedback="tap"
+            hitSlop={8}
+            accessibilityRole="button"
+            accessibilityLabel={`${addLabel}: ${label}, ×${qty}`}
+            style={{ minWidth: b, height: b, paddingHorizontal: 7, borderRadius: b / 2, backgroundColor: colors.coral, alignItems: 'center', justifyContent: 'center' }}
+          >
             <Animated.Text key={qty} entering={motion.digits()} style={{ fontFamily: fonts.heavy, fontSize: 15, color: colors.onCoral }}>
               {qty}
             </Animated.Text>
-          </View>
+          </PressableScale>
         </Animated.View>
       ) : null}
     </View>
@@ -110,7 +119,7 @@ export default function PosScreen() {
 
   // Если кассир не вошёл или смена не открыта — назад
   useEffect(() => {
-    if (!user) router.replace('/login');
+    if (!user) router.replace('/');
     else if (!shift) router.replace('/shift-open');
   }, [user, shift]);
   if (!user || !shift) return null;
@@ -139,7 +148,7 @@ export default function PosScreen() {
         { icon: 'receipt', label: t('menu.receipts'), value: String(summary?.orders.length ?? 0), onPress: () => router.push('/receipts') },
         // отчёт по всей точке — только владельцу на подключённой кассе
         ...(mode === 'cloud' && user.role === 'owner' ? [{ icon: 'chart' as const, label: t('menu.report'), onPress: () => router.push('/report') }] : []),
-        { icon: 'lock', label: t('menu.close'), onPress: () => router.push('/shift-close'), tone: 'danger' },
+        { icon: 'settings', label: t('set.title'), onPress: () => router.push('/settings') },
         {
           icon: 'user',
           label: t('menu.switch'),
@@ -165,6 +174,8 @@ export default function PosScreen() {
                 },
               ]
             : []),
+        // закрыть смену — в самом низу, чтобы не нажать случайно
+        { icon: 'lock', label: t('menu.close'), onPress: () => router.push('/shift-close'), tone: 'danger' },
       ]}
     />
   );
@@ -242,7 +253,7 @@ export default function PosScreen() {
     <ScrollView contentContainerStyle={{ paddingHorizontal: sidePad, paddingTop: 14, paddingBottom: wide ? 24 : 116 + insets.bottom }} keyboardShouldPersistTaps="handled">
       <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap }}>
         {onSale.map((m) => (
-          <Tile key={m.id} item={m} qty={cart[m.id] ?? 0} width={tileW} label={name(m)} removeLabel={t('pos.removeOne')} onAdd={add} onRemove={dec} shown={shownIds.has(m.id)} />
+          <Tile key={m.id} item={m} qty={cart[m.id] ?? 0} width={tileW} label={name(m)} removeLabel={t('pos.removeOne')} addLabel={t('pos.addOne')} onAdd={add} onRemove={dec} shown={shownIds.has(m.id)} />
         ))}
       </View>
       {items.length === 0 ? (

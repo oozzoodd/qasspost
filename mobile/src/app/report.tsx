@@ -14,6 +14,7 @@ import { confirmAsk } from '@/lib/confirm';
 import { fmtQty } from '@/lib/units';
 import { cachedReport, fetchReport, PERIODS, rangeOf, stockQty, type Cached, type Period } from '@/state/report';
 import { issueOf } from '@/state/account';
+import { registerOwnerPush, unregisterOwnerPush } from '@/lib/push';
 import { Txt } from '@/ui/Txt';
 import { Icon, type IconName } from '@/ui/Icon';
 import { Money } from '@/ui/Money';
@@ -38,7 +39,7 @@ const METHODS = ['cash', 'card', 'click', 'payme'] as const;
 type Problem = 'offline' | 'error' | 'auth' | null;
 
 export default function ReportScreen() {
-  const { t, lang, setLang, session, device, venueName, setDevice, disconnect, online } = useApp();
+  const { t, lang, setLang, theme, setTheme, session, device, venueName, setDevice, disconnect, online } = useApp();
   const { width } = useWindowDimensions();
   const wide = width >= 900;
   const compact = width < 360;
@@ -91,6 +92,11 @@ export default function ReportScreen() {
   useEffect(() => {
     if (!session) router.replace('/');
   }, [session]);
+
+  // Телефон владельца получает уведомления: закрыта смена, удалён чек, продукт на минимуме
+  useEffect(() => {
+    if (home && token) registerOwnerPush(token, lang);
+  }, [home, token, lang]);
   if (!session) return null;
 
   const data = report?.data;
@@ -208,8 +214,18 @@ export default function ReportScreen() {
         data.shifts.map((s, i) => {
           const diff = s.cashActual != null && s.cashExpected != null ? s.cashActual - s.cashExpected : null;
           const tone = diff == null ? null : diff === 0 ? 'ok' : diff < 0 ? 'short' : 'over';
+          // «излишек» ровно на сумму карты, Click и Payme — кассир ввёл всю выручку, а не наличные
+          const nonCash = s.cashExpected != null && s.cashStart != null ? s.revenue - (s.cashExpected - s.cashStart) : null;
+          const wholeRevenue = diff != null && diff > 0 && nonCash != null && nonCash > 0 && diff === nonCash;
           return (
-            <View key={s.id} style={{ paddingVertical: 12, borderTopWidth: i ? 1 : 0, borderTopColor: colors.divider, gap: 6 }}>
+            <PressableScale
+              key={s.id}
+              onPress={() => router.push({ pathname: '/shift-view', params: { id: String(s.id) } })}
+              scaleTo={0.99}
+              accessibilityRole="button"
+              accessibilityLabel={t('sh.open', { name: s.staffName ?? '' })}
+              style={{ paddingVertical: 12, borderTopWidth: i ? 1 : 0, borderTopColor: colors.divider, gap: 6 }}
+            >
               <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
                 <View style={{ flex: 1, minWidth: 0 }}>
                   <Txt v="bold" size={14} numberOfLines={1}>
@@ -223,17 +239,22 @@ export default function ReportScreen() {
                 <Txt v="heavy" size={15}>
                   {money(s.revenue)}
                 </Txt>
+                <Icon name="chevron" size={14} color={colors.muted} stroke={2.4} />
               </View>
               {s.closedAt == null ? (
                 <Chip tone="live" icon="clock">
                   {t('rep.shiftOpen')}
+                </Chip>
+              ) : wholeRevenue ? (
+                <Chip tone="live" icon="check">
+                  {t('rep.wholeRevenue')}
                 </Chip>
               ) : tone ? (
                 <Chip tone={tone} icon={tone === 'ok' ? 'check' : 'alert'}>
                   {tone === 'ok' ? t('close.ok') : tone === 'short' ? t('close.short', { sum: money(-diff!) }) : t('close.over', { sum: money(diff!) })}
                 </Chip>
               ) : null}
-            </View>
+            </PressableScale>
           );
         })
       )}
@@ -388,11 +409,13 @@ export default function ReportScreen() {
 
   const menuItems: { icon: IconName; label: string; onPress: () => void; danger?: boolean }[] = [
     { icon: 'globe', label: t('rep.langSwitch'), onPress: () => setLang(lang === 'uz' ? 'ru' : 'uz') },
+    { icon: 'settings', label: theme === 'dark' ? t('rep.themeLight') : t('rep.theme'), onPress: () => setTheme(theme === 'dark' ? 'light' : 'dark') },
     {
       icon: 'receipt',
       label: t('rep.makePos'),
       onPress: () => {
         setMenuOpen(false);
+        if (token) unregisterOwnerPush(token);
         setDevice('pos');
         router.replace('/');
       },
@@ -404,6 +427,7 @@ export default function ReportScreen() {
       onPress: () => {
         setMenuOpen(false);
         confirmAsk(t('rep.disconnectAsk'), t('rep.disconnect'), t('acc.cancel'), () => {
+          if (token) unregisterOwnerPush(token);
           disconnect();
           router.replace('/');
         });
@@ -429,7 +453,7 @@ export default function ReportScreen() {
         {/* Шапка */}
         <View style={{ flexDirection: 'row', alignItems: 'center', gap: 12 }}>
           {home ? null : (
-            <PressableScale onPress={() => router.back()} accessibilityLabel={t('back')} style={squareBtn}>
+            <PressableScale onPress={() => router.back()} accessibilityLabel={t('back')} style={squareBtn()}>
               <Icon name="back" size={22} stroke={2.4} />
             </PressableScale>
           )}
@@ -445,7 +469,7 @@ export default function ReportScreen() {
           {home ? (
             <>
               {compact ? null : <NetPill online={online !== false && problem !== 'offline'} label={t(online === false || problem === 'offline' ? 'offline' : 'online')} />}
-              <PressableScale onPress={() => setMenuOpen(true)} accessibilityLabel={t('rep.settings')} style={squareBtn}>
+              <PressableScale onPress={() => setMenuOpen(true)} accessibilityLabel={t('rep.settings')} style={squareBtn()}>
                 <Icon name="menu" size={22} />
               </PressableScale>
             </>
@@ -501,7 +525,7 @@ export default function ReportScreen() {
   );
 }
 
-const squareBtn = { width: 46, height: 46, borderRadius: 15, borderWidth: 1, borderColor: colors.lineStrong, backgroundColor: colors.card, alignItems: 'center' as const, justifyContent: 'center' as const };
+const squareBtn = () => ({ width: 46, height: 46, borderRadius: 15, borderWidth: 1, borderColor: colors.lineStrong, backgroundColor: colors.card, alignItems: 'center' as const, justifyContent: 'center' as const });
 
 function Title({ children }: { children: React.ReactNode }) {
   return (

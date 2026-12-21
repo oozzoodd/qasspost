@@ -166,4 +166,119 @@ router.get('/report', requireRole('owner', 'admin'), async (req, res) => {
   });
 });
 
+// GET /owner/shifts/:id — одна смена целиком: кто и когда открыл и закрыл, итоги, наличные
+// и все чеки по порядку (с удалёнными и изменёнными — кто, когда, что было).
+router.get('/shifts/:id', requireRole('owner', 'admin'), async (req, res) => {
+  const { venueId } = req.user;
+  const id = Number(req.params.id);
+  if (!Number.isInteger(id) || id <= 0) return res.status(400).json({ error: 'Неверная смена' });
+
+  const shiftRes = await pool.query(
+    `SELECT id, staff_id, ${MS('opened_at')} AS opened_at, ${MS('closed_at')} AS closed_at,
+       revenue, cash_total, card_total, orders_count, cash_start, cash_actual, expenses_total
+     FROM shifts WHERE id = $1 AND venue_id = $2`,
+    [id, venueId]
+  );
+  const s = shiftRes.rows[0];
+  if (!s) return res.status(404).json({ error: 'Смена не найдена' });
+
+  const [ordersRes, changesRes, staffRes] = await Promise.all([
+    pool.query(
+      `SELECT id, order_no, staff_id, total, status, pay_method, cash_amount, card_amount, pay_parts, items_json,
+         cash_received, cancelled_by, cancel_reason, ${MS('created_at')} AS at, ${MS('cancelled_at')} AS cancelled_at
+       FROM orders WHERE venue_id = $1 AND shift_id = $2
+       ORDER BY created_at, id`,
+      [venueId, id]
+    ),
+    pool.query(
+      `SELECT c.order_id, c.action, c.by_staff_id, c.before, c.after, ${MS('c.created_at')} AS at
+       FROM order_changes c JOIN orders o ON o.id = c.order_id
+       WHERE c.venue_id = $1 AND o.shift_id = $2
+       ORDER BY c.created_at`,
+      [venueId, id]
+    ),
+    pool.query('SELECT id, name FROM staff WHERE venue_id = $1', [venueId]),
+  ]);
+  const staffName = new Map(staffRes.rows.map(r => [r.id, r.name]));
+  const changesOf = new Map();
+  for (const c of changesRes.rows) {
+    const list = changesOf.get(c.order_id) || [];
+    list.push({ action: c.action, at: num(c.at), byName: staffName.get(c.by_staff_id) || null, before: c.before, after: c.after });
+    changesOf.set(c.order_id, list);
+  }
+
+  // Итоги считаем по чекам (у открытой смены в строке смены их ещё нет)
+  const byMethod = Object.fromEntries(METHODS.map(m => [m, 0]));
+  let revenue = 0;
+  let count = 0;
+  const orders = ordersRes.rows.map(o => {
+    const parts = partsOf(o);
+    const cancelled = o.status === 'cancelled';
+    if (!cancelled) {
+      revenue += o.total;
+      count++;
+      for (const p of parts) if (p.method in byMethod) byMethod[p.method] += Number(p.amount) || 0;
+    }
+    return {
+      id: o.id,
+      no: o.order_no,
+      at: num(o.at),
+      staffName: staffName.get(o.staff_id) || null,
+      total: o.total,
+      parts,
+      cashReceived: o.cash_received,
+      items: (Array.isArray(o.items_json) ? o.items_json : []).map(i => ({ name: i.name, nameUz: i.name_uz || i.name, qty: Number(i.qty) || 0, price: Number(i.price) || 0 })),
+      cancelled: cancelled ? { at: num(o.cancelled_at), byName: staffName.get(o.cancelled_by) || null, reason: o.cancel_reason } : null,
+      changes: changesOf.get(o.id) || [],
+    };
+  });
+
+  const cashSales = byMethod.cash;
+  res.json({
+    id: s.id,
+    staffName: staffName.get(s.staff_id) || null,
+    openedAt: num(s.opened_at),
+    closedAt: num(s.closed_at),
+    revenue,
+    count,
+    avg: count ? Math.round(revenue / count) : 0,
+    byMethod,
+    cancelled: orders.filter(o => o.cancelled).length,
+    edited: orders.filter(o => o.changes.some(c => c.action === 'edit')).length,
+    cash: {
+      start: s.cash_start,
+      sales: cashSales,
+      expected: s.cash_start == null ? null : s.cash_start + cashSales,
+      actual: s.cash_actual,
+    },
+    orders,
+  });
+});
+
+// ── Уведомления на телефон владельца ──
+
+// Expo push token выглядит как ExponentPushToken[...] или ExpoPushToken[...]
+const isPushToken = t => typeof t === 'string' && t.length <= 255 && /^Expo(nent)?PushToken\[[^\]]+\]$/.test(t);
+
+// POST /owner/push-token — телефон владельца хочет получать уведомления. body: { token, lang }
+// Тот же телефон, подключённый к другой точке, переезжает к ней.
+router.post('/push-token', requireRole('owner'), async (req, res) => {
+  const { token, lang } = req.body || {};
+  if (!isPushToken(token)) return res.status(400).json({ error: 'Неверный адрес уведомлений' });
+  await pool.query(
+    `INSERT INTO push_tokens (token, venue_id, account_id, lang) VALUES ($1,$2,$3,$4)
+     ON CONFLICT (token) DO UPDATE SET venue_id = EXCLUDED.venue_id, account_id = EXCLUDED.account_id,
+       lang = EXCLUDED.lang, updated_at = NOW()`,
+    [token, req.user.venueId, req.user.accountId, lang === 'uz' ? 'uz' : 'ru']
+  );
+  res.json({ ok: true });
+});
+
+// DELETE /owner/push-token — телефон отключили или сделали кассой. body: { token }
+router.delete('/push-token', requireRole('owner'), async (req, res) => {
+  const { token } = req.body || {};
+  if (typeof token === 'string') await pool.query('DELETE FROM push_tokens WHERE token = $1 AND venue_id = $2', [token, req.user.venueId]);
+  res.json({ ok: true });
+});
+
 module.exports = router;

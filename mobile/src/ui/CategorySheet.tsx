@@ -1,7 +1,7 @@
 // Окно категории (для админа): название на двух языках, цвет и иконка для новых блюд.
 // Удалить можно только пустую категорию.
 import React, { useEffect, useState } from 'react';
-import { Modal, Pressable, ScrollView, View, useWindowDimensions } from 'react-native';
+import { Modal, Pressable, View, useWindowDimensions, KeyboardAvoidingView } from 'react-native';
 import Animated from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { colors, shadow } from '@/theme/tokens';
@@ -15,6 +15,7 @@ import { Button } from './Button';
 import { PressableScale } from './PressableScale';
 import { Field, IconGrid } from './form';
 import { tint } from './parts';
+import { KeyboardScroll } from '@/ui/KeyboardScroll';
 
 const TINTS: Tint[] = ['wrap', 'burger', 'snack', 'drink'];
 
@@ -23,7 +24,11 @@ type Props = { open: boolean; cat: Category | null; onClose: () => void };
 export function CategorySheet({ open, cat, onClose }: Props) {
   return (
     <Modal visible={open} transparent animationType="none" onRequestClose={onClose} statusBarTranslucent>
-      {open ? <Sheet cat={cat} onClose={onClose} /> : null}
+      {open ? (
+        <KeyboardAvoidingView style={{ flex: 1 }} behavior="padding">
+          <Sheet cat={cat} onClose={onClose} />
+        </KeyboardAvoidingView>
+      ) : null}
     </Modal>
   );
 }
@@ -90,7 +95,7 @@ function Sheet({ cat, onClose }: { cat: Category | null; onClose: () => void }) 
             <Icon name="close" size={18} stroke={2.4} />
           </PressableScale>
         </View>
-        <ScrollView contentContainerStyle={{ paddingHorizontal: 18, paddingBottom: 18 + insets.bottom, gap: 14 }} keyboardShouldPersistTaps="handled">
+        <KeyboardScroll pad={false} contentContainerStyle={{ paddingHorizontal: 18, paddingBottom: 18 + insets.bottom, gap: 14 }} keyboardShouldPersistTaps="handled">
           <Field label={t('dish.nameUz')} value={uz} onChange={setUz} placeholder={t('cat.namePhUz')} error={tried && noName} />
           <Field label={t('dish.nameRu')} value={ru} onChange={setRu} placeholder={t('cat.namePhRu')} error={tried && noName} />
           {tried && noName ? (
@@ -140,7 +145,7 @@ function Sheet({ cat, onClose }: { cat: Category | null; onClose: () => void }) 
               {t('cat.notEmpty')}
             </Txt>
           ) : null}
-        </ScrollView>
+        </KeyboardScroll>
       </Animated.View>
     </View>
   );

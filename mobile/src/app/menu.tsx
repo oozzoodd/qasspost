@@ -21,6 +21,7 @@ import { AdminPin } from '@/ui/AdminPin';
 import { CategorySheet } from '@/ui/CategorySheet';
 import { DishEditor } from '@/ui/DishEditor';
 import { tint } from '@/ui/parts';
+import { KeyboardScroll } from '@/ui/KeyboardScroll';
 
 type Tab = 'dishes' | 'cats';
 
@@ -48,7 +49,7 @@ export default function MenuScreen() {
   const [selected, setSelected] = useState<number | 'new' | null>(null); // планшет: что открыто справа
 
   useEffect(() => {
-    if (!user) router.replace('/login');
+    if (!user) router.replace('/');
   }, [user]);
 
   const groups = useMemo(() => {
@@ -309,7 +310,7 @@ export default function MenuScreen() {
           </ScrollView>
         </SafeAreaView>
         <SafeAreaView edges={['top', 'right', 'bottom']} style={{ flex: 1 }}>
-          <ScrollView contentContainerStyle={{ padding: 24, paddingBottom: 40, width: '100%', maxWidth: 640, alignSelf: 'center' }} keyboardShouldPersistTaps="handled">
+          <KeyboardScroll contentContainerStyle={{ padding: 24, paddingBottom: 40, width: '100%', maxWidth: 640, alignSelf: 'center' }} keyboardShouldPersistTaps="handled">
             <View style={{ flexDirection: 'row', alignItems: 'center', gap: 12, marginBottom: 16 }}>
               <Txt v="display" size={20} style={{ flex: 1 }} numberOfLines={1}>
                 {selected == null ? '' : selected === 'new' ? t('dish.new') : t('dish.edit')}
@@ -328,7 +329,7 @@ export default function MenuScreen() {
             ) : (
               <DishEditor key={String(selected)} id={selected === 'new' ? undefined : selected} onDone={() => setSelected(null)} />
             )}
-          </ScrollView>
+          </KeyboardScroll>
         </SafeAreaView>
         {overlays}
       </View>

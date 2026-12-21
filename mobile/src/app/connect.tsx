@@ -1,7 +1,7 @@
 // Подключение кассы к аккаунту владельца: вход по номеру и паролю или создание нового аккаунта.
 // Нужно один раз на устройство. Можно и просто посмотреть демо без регистрации.
 import React, { useState } from 'react';
-import { View, TextInput, ScrollView, KeyboardAvoidingView, Platform, Pressable, type KeyboardTypeOptions } from 'react-native';
+import { View, TextInput, Pressable, type KeyboardTypeOptions } from 'react-native';
 import { router } from 'expo-router';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import Animated from 'react-native-reanimated';
@@ -14,6 +14,7 @@ import { Button } from '@/ui/Button';
 import { Icon } from '@/ui/Icon';
 import { Segmented } from '@/ui/Segmented';
 import { haptic } from '@/lib/haptics';
+import { KeyboardScroll } from '@/ui/KeyboardScroll';
 
 const icon = require('../../assets/splash-icon.png');
 
@@ -171,8 +172,8 @@ export default function ConnectScreen() {
 
   return (
     <SafeAreaView style={{ flex: 1, backgroundColor: colors.bg }}>
-      <KeyboardAvoidingView style={{ flex: 1 }} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
-        <ScrollView
+      <>
+        <KeyboardScroll
           keyboardShouldPersistTaps="handled"
           contentContainerStyle={{ flexGrow: 1, paddingHorizontal: 20, paddingTop: 24, paddingBottom: 22, width: '100%', maxWidth: 480, alignSelf: 'center' }}
         >
@@ -278,8 +279,8 @@ export default function ConnectScreen() {
               </Txt>
             </Animated.View>
           ) : null}
-        </ScrollView>
-      </KeyboardAvoidingView>
+        </KeyboardScroll>
+      </>
     </SafeAreaView>
   );
 }
