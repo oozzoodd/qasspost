@@ -2,6 +2,7 @@ const express = require('express');
 const pool = require('../db/pool');
 const { requireAuth, requireRole, requireFeature, hasFeature } = require('../middleware/auth');
 const { isValidPin, hashPin, findByPin } = require('../utils/pin');
+const pinGuard = require('../utils/pinGuard');
 const { TZ_DAY_START, localToStored } = require('../utils/time');
 const { COMPLETED_ORDER_SQL, closeShiftRow } = require('../utils/shifts');
 const { partsOf } = require('../utils/pay');
@@ -677,7 +678,15 @@ router.post('/:id/cancel', requireRole('owner', 'admin'), async (req, res) => {
       return res.status(409).json({ error: 'Отмена недоступна: смена закрыта' });
     }
 
-    if (!foodPrepared) {
+    if (!foodPrepared && Array.isArray(order.stock_used)) {
+      // чек с мобильной кассы: возвращаем ровно то, что он списал
+      for (const u of order.stock_used) {
+        await client.query(
+          'UPDATE ingredients SET stock_grams = stock_grams + $1, updated_at = NOW() WHERE id = $2 AND venue_id = $3',
+          [u.base, u.ingredient_id, req.user.venueId]
+        );
+      }
+    } else if (!foodPrepared) {
       const items = Array.isArray(order.items_json)
         ? order.items_json
         : JSON.parse(order.items_json || '[]');
@@ -860,6 +869,7 @@ router.put('/staff/:id', requireRole('owner'), async (req, res) => {
      WHERE id=$6 AND venue_id=$7 RETURNING id,name,phone,role,active`,
     [name, phone, role, pin ? await hashPin(pin) : null, active, req.params.id, req.user.venueId]
   );
+  if (pin) pinGuard.clearVenue(req.user.venueId); // новый PIN — прежние ошибки ввода не считаются
   if (!r.rows.length) return res.status(404).json({ error: 'Не найдено' });
   res.json(r.rows[0]);
 });

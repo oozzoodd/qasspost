@@ -16,7 +16,7 @@
 const express = require('express');
 const pool = require('../db/pool');
 const { requireAuth, requireRole } = require('../middleware/auth');
-const { closeShiftRow } = require('../utils/shifts');
+const { COMPLETED_ORDER_SQL, closeShiftRow } = require('../utils/shifts');
 const { partsOf } = require('../utils/pay');
 const { notifyOwner, lowStockEvent, shiftClosedEvent, staffName } = require('../utils/push');
 
@@ -26,6 +26,7 @@ router.use(requireAuth);
 const MAX_OPS = 200;
 const ICONS_MAX = 30;
 const TINTS = new Set(['wrap', 'burger', 'snack', 'drink']);
+const ORDER_TYPES = new Set(['takeaway', 'inside']);
 
 // Ошибка в самих данных действия: оно отмечается как отклонённое и не задерживает очередь
 class OpError extends Error {}
@@ -232,13 +233,21 @@ const handlers = {
     const delta = amount(op.delta);
     const base = r3(delta * factor(ing.unit));
     if (base === 0) return;
-    await db.query(
-      'UPDATE ingredients SET stock_grams = GREATEST(stock_grams + $1, 0), updated_at = NOW() WHERE id = $2',
-      [base, ing.id]
-    );
-    const low = lowStockEvent(ing, base);
-    if (low) events.push(low);
     const at = ms(op.at);
+    // Продукт пересчитали позже этого движения — оно уже вошло в пересчитанный остаток
+    const counted = await db.query(`SELECT COALESCE(counted_at >= ${TS(1)}, false) AS yes FROM ingredients WHERE id = $2`, [at, ing.id]);
+    if (op.kind === 'count' || !counted.rows[0].yes) {
+      await db.query(
+        'UPDATE ingredients SET stock_grams = GREATEST(stock_grams + $1, 0), updated_at = NOW() WHERE id = $2',
+        [base, ing.id]
+      );
+      const low = lowStockEvent(ing, base);
+      if (low) events.push(low);
+      await db.query(
+        `INSERT INTO stock_moves (venue_id, ingredient_id, base, kind, created_at) VALUES ($1,$2,$3,$4,${TS(5)})`,
+        [venueId, ing.id, base, text(op.kind, 10) || null, at]
+      );
+    }
     if (op.kind === 'in' && base > 0) {
       const unit = ing.unit === 'pcs' ? 'pcs' : appUnitClass(ing.unit);
       await db.query(
@@ -255,6 +264,34 @@ const handlers = {
     }
   },
 
+  // Пересчёт склада: сколько продукта насчитали на самом деле. Приходит итог, а не разница,
+  // поэтому продажи другой кассы, о которых эта ещё не знала, остаток не собьют.
+  async count(db, venueId, op, events) {
+    const ing = await rowOf(db, 'ingredients', venueId, await lookup(db, venueId, 'product', op.productId));
+    if (!ing) return;
+    const actual = r3(Math.max(0, amount(op.actual)) * factor(ing.unit));
+    const at = ms(op.at);
+    const newer = await db.query(`SELECT COALESCE(counted_at > ${TS(1)}, false) AS yes FROM ingredients WHERE id = $2`, [at, ing.id]);
+    if (!newer.rows[0].yes) {
+      // продажи и приходы после пересчёта, которые дошли до сервера раньше него
+      const later = await db.query(
+        `SELECT COALESCE(SUM(base), 0) AS base FROM stock_moves WHERE ingredient_id = $1 AND created_at > ${TS(2)}`,
+        [ing.id, at]
+      );
+      const stock = Math.max(0, r3(actual + Number(later.rows[0].base)));
+      await db.query(
+        `UPDATE ingredients SET stock_grams = $1, counted_at = ${TS(2)}, updated_at = NOW() WHERE id = $3`,
+        [stock, at, ing.id]
+      );
+      const low = lowStockEvent(ing, stock - Number(ing.stock_grams));
+      if (low) events.push(low);
+    }
+    await db.query(
+      `UPDATE venues SET last_inventory_at = GREATEST(COALESCE(last_inventory_at, ${TS(2)}), ${TS(2)}) WHERE id = $1`,
+      [venueId, at]
+    );
+  },
+
   // Смена открыта на кассе. Если на сервере уже есть открытая смена (например, из веб-кассы),
   // чеки идут в неё — две открытые смены у точки сервер не допускает.
   async 'shift.open'(db, venueId, op) {
@@ -263,9 +300,14 @@ const handlers = {
 
   async 'shift.close'(db, venueId, op, events) {
     const shift = await rowOf(db, 'shifts', venueId, await lookup(db, venueId, 'shift', op.shift));
-    if (!shift || shift.closed_at) return;
-    const t = await db.query(`SELECT GREATEST(${TS(1)}, $2::timestamp) AS closed_at`, [ms(op.at), shift.opened_at]);
+    if (!shift) return;
     const cashActual = op.cashActual == null ? null : money(op.cashActual);
+    if (shift.closed_at) {
+      // смену уже закрыли в веб-кассе — сохраняем пересчёт кассира, он не должен пропасть
+      if (cashActual != null) await db.query('UPDATE shifts SET cash_actual = COALESCE(cash_actual, $1) WHERE id = $2', [cashActual, shift.id]);
+      return;
+    }
+    const t = await db.query(`SELECT GREATEST(${TS(1)}, $2::timestamp) AS closed_at`, [ms(op.at), shift.opened_at]);
     const closed = await closeShiftRow(db, venueId, shift, t.rows[0].closed_at, { cashActual });
     events.push(await shiftClosedEvent(db, closed));
   },
@@ -273,16 +315,17 @@ const handlers = {
   // Чек. Цены — те, по которым продали на кассе; склад списан отдельными движениями.
   async order(db, venueId, op) {
     if (await lookup(db, venueId, 'order', op.order)) return; // уже есть (повтор)
-    const shiftId = await shiftFor(db, venueId, op.shift, op.shiftAt ?? op.at, op.staffId, null);
+    const shiftId = await shiftFor(db, venueId, op.shift, op.shiftAt ?? op.at, op.staffId, null, op.at);
     const sale = await orderFields(db, venueId, op);
     const r = await db.query(
       `INSERT INTO orders (venue_id, shift_id, staff_id, total, pay_method, cash_amount, card_amount, status,
-         items_json, order_no, cash_received, pay_parts, created_at)
-       VALUES ($1,$2,$3,$4,$5,$6,$7,'completed',$8,$9,$10,$11,${TS(12)}) RETURNING id`,
+         items_json, order_no, cash_received, pay_parts, created_at, order_type, stock_used)
+       VALUES ($1,$2,$3,$4,$5,$6,$7,'completed',$8,$9,$10,$11,${TS(12)},$13,$14) RETURNING id`,
       [venueId, shiftId, await staffId(db, venueId, op.staffId), sale.total, sale.payMethod, sale.cash, sale.card,
-        JSON.stringify(sale.items), Number.isInteger(op.no) ? op.no : null, sale.cashReceived, JSON.stringify(sale.parts), ms(op.at)]
+        JSON.stringify(sale.items), Number.isInteger(op.no) ? op.no : null, sale.cashReceived, JSON.stringify(sale.parts), ms(op.at),
+        ORDER_TYPES.has(op.orderType) ? op.orderType : null, await stockUsed(db, venueId, op.used)]
     );
-    await db.query('UPDATE shifts SET revenue = revenue + $1 WHERE id = $2 AND closed_at IS NULL', [sale.total, shiftId]);
+    await refreshShift(db, venueId, shiftId);
     await remember(db, venueId, 'order', op.order, r.rows[0].id);
   },
 
@@ -298,6 +341,7 @@ const handlers = {
       [ms(op.at), by, order.id]
     );
     await logChange(db, venueId, order, 'cancel', by, null, op.at);
+    await refreshShift(db, venueId, order.shift_id);
     events.push({ type: 'order_cancelled', no: order.order_no, total: order.total, byName: await staffName(db, by) });
   },
 
@@ -312,10 +356,12 @@ const handlers = {
     if (sale.total !== order.total) events.push({ type: 'order_edited', no: order.order_no, before: order.total, after: sale.total, byName: await staffName(db, by) });
     await db.query(
       `UPDATE orders SET total = $1, pay_method = $2, cash_amount = $3, card_amount = $4, items_json = $5,
-         cash_received = $6, pay_parts = $7
+         cash_received = $6, pay_parts = $7, stock_used = COALESCE($10, stock_used)
        WHERE id = $8 AND venue_id = $9`,
-      [sale.total, sale.payMethod, sale.cash, sale.card, JSON.stringify(sale.items), sale.cashReceived, JSON.stringify(sale.parts), id, venueId]
+      [sale.total, sale.payMethod, sale.cash, sale.card, JSON.stringify(sale.items), sale.cashReceived, JSON.stringify(sale.parts), id, venueId,
+        await stockUsed(db, venueId, op.used)]
     );
+    await refreshShift(db, venueId, order.shift_id);
   },
 };
 
@@ -329,11 +375,46 @@ async function logChange(db, venueId, order, action, by, after, at) {
   );
 }
 
-// Смена по uid кассы: найденная, текущая открытая или новая
-async function shiftFor(db, venueId, uid, at, staff, cashStart) {
+// Сколько продуктов чек списал на самом деле: касса присылает [{ productId, amount }] в кг / л / шт
+async function stockUsed(db, venueId, used) {
+  if (!Array.isArray(used)) return null;
+  const out = [];
+  for (const u of used) {
+    const ing = await rowOf(db, 'ingredients', venueId, await lookup(db, venueId, 'product', u.productId));
+    const base = ing ? r3(amount(u.amount) * factor(ing.unit)) : 0;
+    if (base > 0) out.push({ ingredient_id: ing.id, base });
+  }
+  return JSON.stringify(out);
+}
+
+// Чек добавили, изменили или удалили — итог его смены пересчитываем. Чек мог дойти до сервера
+// и после закрытия смены (касса была без интернета), тогда обновляется уже закрытая смена.
+async function refreshShift(db, venueId, shiftId) {
+  const shift = await rowOf(db, 'shifts', venueId, shiftId);
+  if (!shift) return;
+  if (shift.closed_at) {
+    await closeShiftRow(db, venueId, shift, shift.closed_at);
+    return;
+  }
+  await db.query(
+    `UPDATE shifts SET revenue = (SELECT COALESCE(SUM(total), 0) FROM orders WHERE shift_id = $1 AND ${COMPLETED_ORDER_SQL}) WHERE id = $1`,
+    [shiftId]
+  );
+}
+
+// Смена по uid кассы: найденная, текущая открытая или новая. saleAt — время чека, если смена нужна для чека.
+async function shiftFor(db, venueId, uid, at, staff, cashStart, saleAt) {
   if (!uid) throw new OpError('Нет смены');
-  const known = await lookup(db, venueId, 'shift', uid);
-  if (known) return known;
+  const known = await rowOf(db, 'shifts', venueId, await lookup(db, venueId, 'shift', uid));
+  if (known) {
+    if (!known.closed_at || saleAt == null) return known.id;
+    const after = await db.query(`SELECT closed_at < ${TS(1)} AS yes FROM shifts WHERE id = $2`, [ms(saleAt), known.id]);
+    if (!after.rows[0].yes) return known.id; // продали до закрытия, чек просто дошёл позже
+    // Смену закрыли в веб-кассе, а касса продолжает продавать: дальше идёт новая смена.
+    // Наличные на её начало — те, что остались в ящике после закрытой.
+    at = saleAt;
+    cashStart = known.cash_actual ?? (known.cash_start == null ? null : known.cash_start + (known.cash_total || 0));
+  }
   const open = await db.query(
     'SELECT id FROM shifts WHERE venue_id = $1 AND closed_at IS NULL ORDER BY opened_at DESC LIMIT 1 FOR UPDATE',
     [venueId]

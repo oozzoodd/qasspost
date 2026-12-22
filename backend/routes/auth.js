@@ -4,6 +4,7 @@ const jwt = require('jsonwebtoken');
 const pool = require('../db/pool');
 const { requireAuth, requireRole, JWT_SECRET } = require('../middleware/auth');
 const { isValidPin, isPinHash, hashPin, findByPin } = require('../utils/pin');
+const pinGuard = require('../utils/pinGuard');
 const { normalizePhone } = require('../utils/phone');
 const { TRIAL_DAYS, featuresOf } = require('../config/plans');
 const { createAccount, AccountError } = require('../utils/accounts');
@@ -156,18 +157,37 @@ router.get('/me', requireAuth, async (req, res) => {
 router.get('/device', requireAuth, requireRole('owner'), async (req, res) => {
   const { accountId, venueId } = req.user;
   const accRes = await pool.query('SELECT * FROM accounts WHERE id = $1', [accountId]);
-  const venueRes = await pool.query('SELECT id, name FROM venues WHERE id = $1 AND account_id = $2', [venueId, accountId]);
+  const venueRes = await pool.query('SELECT id, name, receipt_header, receipt_footer FROM venues WHERE id = $1 AND account_id = $2', [venueId, accountId]);
   if (!accRes.rows.length || !venueRes.rows.length) return res.status(401).json({ error: 'Аккаунт не найден' });
   const staffRes = await pool.query(
     'SELECT id, name, role, pin FROM staff WHERE venue_id = $1 AND active = true ORDER BY id',
     [venueId]
   );
+  const lastRes = await pool.query('SELECT COALESCE(MAX(order_no), 0)::int AS no FROM orders WHERE venue_id = $1', [venueId]);
   res.json({
     account: accountPublic(accRes.rows[0]),
     venue: venueRes.rows[0],
     staff: staffRes.rows.map(s => ({ id: s.id, name: s.name, role: s.role, pinHash: isPinHash(s.pin) ? s.pin : null })),
     features: [...req.features],
+    // касса продолжит нумерацию чеков отсюда (новая точка или переустановленное приложение)
+    lastOrderNo: lastRes.rows[0].no,
   });
+});
+
+// ─────────────────────────────────────────────────────────
+// PUT /auth/venue
+// Владелец меняет название заведения. body: { name }
+// ─────────────────────────────────────────────────────────
+router.put('/venue', requireAuth, requireRole('owner'), async (req, res) => {
+  const name = String(req.body?.name ?? '').trim().replace(/\s+/g, ' ');
+  if (!name) return res.status(400).json({ error: 'Введите название заведения' });
+  if (name.length > 120) return res.status(400).json({ error: 'Слишком длинное название' });
+  const r = await pool.query(
+    'UPDATE venues SET name = $1 WHERE id = $2 AND account_id = $3 RETURNING id, name, receipt_header, receipt_footer',
+    [name, req.user.venueId, req.user.accountId]
+  );
+  if (!r.rows.length) return res.status(404).json({ error: 'Заведение не найдено' });
+  res.json({ venue: r.rows[0] });
 });
 
 // ─────────────────────────────────────────────────────────
@@ -180,25 +200,64 @@ router.post('/refresh', requireAuth, requireRole('owner'), (req, res) => {
   res.json({ token: jwt.sign({ accountId, venueId, staffId, role }, JWT_SECRET, { expiresIn: '30d' }) });
 });
 
+// Ключ кассы — токен владельца, который устройство получило при подключении к аккаунту.
+// Для PIN принимаем и просроченный (до года): касса, которую давно не открывали, не должна
+// просить пароль посреди смены. Остальные адреса просроченный токен не принимают.
+const DEVICE_KEY_MAX_AGE_SEC = 365 * 24 * 3600;
+function deviceOf(req) {
+  const header = req.headers.authorization || '';
+  if (!header.startsWith('Bearer ')) return null;
+  try {
+    const p = jwt.verify(header.slice(7), JWT_SECRET, { ignoreExpiration: true });
+    if (p.role !== 'owner' || p.ro || !p.accountId || !p.venueId) return null;
+    if (!p.iat || Date.now() / 1000 - p.iat > DEVICE_KEY_MAX_AGE_SEC) return null;
+    return p;
+  } catch {
+    return null;
+  }
+}
+
 // ─────────────────────────────────────────────────────────
 // POST /auth/pin-login
-// Вход сотрудника по PIN-коду на конкретной точке (используется на кассе)
-// Требует venueId (берётся из локального сохранённого токена владельца на устройстве)
+// Вход сотрудника по PIN-коду. Только с подключённой кассы: Authorization — токен владельца этой точки.
+// body: { pin, staffId?, admin?, deviceId? }
+//   staffId — PIN этого сотрудника; admin: true — PIN любого админа или владельца; иначе ищем среди всех.
+// Неверный PIN — 401 BAD_PIN (lockedFor — сколько секунд ждать, если ошибок стало слишком много),
+// пауза ещё идёт — 429 PIN_LOCKED, устройство не подключено — 401 DEVICE_AUTH.
 // ─────────────────────────────────────────────────────────
 router.post('/pin-login', async (req, res) => {
-  const { venueId, pin } = req.body;
-  if (!venueId || !pin) return res.status(400).json({ error: 'Укажите venueId и PIN' });
+  const { pin, staffId, admin } = req.body;
+  if (!pin) return res.status(400).json({ error: 'Укажите PIN' });
 
-  if (!isValidPin(pin)) return res.status(401).json({ error: 'Неверный PIN-код' });
+  const device = deviceOf(req);
+  if (!device) return res.status(401).json({ error: 'Вход на этом устройстве устарел. Войдите по номеру и паролю.', code: 'DEVICE_AUTH' });
+  const venueId = device.venueId;
+  if (!isValidPin(pin)) return res.status(401).json({ error: 'Неверный PIN-код', code: 'BAD_PIN' });
 
   try {
     const staffRes = await pool.query(
       `SELECT s.*, v.account_id FROM staff s JOIN venues v ON v.id = s.venue_id
-       WHERE s.venue_id = $1 AND s.active = true ORDER BY s.id`,
-      [venueId]
+       WHERE s.venue_id = $1 AND v.account_id = $2 AND s.active = true ORDER BY s.id`,
+      [venueId, device.accountId]
     );
-    const staff = await findByPin(staffRes.rows, pin);
-    if (!staff) return res.status(401).json({ error: 'Неверный PIN-код' });
+    let rows = staffRes.rows;
+    let target = 'any';
+    if (staffId != null) {
+      rows = rows.filter(s => s.id === Number(staffId));
+      target = `s${Number(staffId)}`;
+    } else if (admin) {
+      rows = rows.filter(s => s.role === 'owner' || s.role === 'admin');
+      target = 'admin';
+    }
+
+    const deviceId = /^[\w-]{8,64}$/.test(String(req.body.deviceId ?? '')) ? req.body.deviceId : req.ip;
+    const attempt = pinGuard.begin(venueId, deviceId, target);
+    if (attempt.wait) {
+      return res.status(429).json({ error: 'Слишком много неверных PIN. Подождите немного.', code: 'PIN_LOCKED', lockedFor: attempt.wait });
+    }
+    const staff = await findByPin(rows, pin);
+    if (!staff) return res.status(401).json({ error: 'Неверный PIN-код', code: 'BAD_PIN', lockedFor: attempt.lockedFor });
+    attempt.ok();
 
     // PIN ещё открытым текстом (база до миграции) — сразу шифруем
     if (!isPinHash(staff.pin)) {
@@ -249,6 +308,7 @@ router.post('/owner-pin', async (req, res) => {
     }
 
     await pool.query('UPDATE staff SET pin = $1, active = true WHERE id = $2', [await hashPin(pin), owner.id]);
+    pinGuard.clearVenue(venueId);
     res.json({ ok: true });
   } catch (err) {
     console.error(err);

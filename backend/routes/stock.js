@@ -139,7 +139,7 @@ router.post('/inventory', requireRole('owner', 'admin'), async (req, res) => {
     await client.query('BEGIN');
     for (const it of items) {
       await client.query(
-        'UPDATE ingredients SET stock_grams = $1, updated_at = NOW() WHERE id = $2 AND venue_id = $3',
+        'UPDATE ingredients SET stock_grams = $1, counted_at = NOW(), updated_at = NOW() WHERE id = $2 AND venue_id = $3',
         [it.stock, it.id, req.user.venueId]
       );
     }
@@ -222,6 +222,7 @@ router.put('/:id', requireRole('owner', 'admin'), async (req, res) => {
   const r = await pool.query(
     `UPDATE ingredients SET
        name = COALESCE($1, name),
+       counted_at = CASE WHEN $2::numeric IS NOT NULL AND $2::numeric <> stock_grams THEN NOW() ELSE counted_at END,
        stock_grams = COALESCE($2, stock_grams),
        min_grams = COALESCE($3, min_grams),
        category = COALESCE($4, category),

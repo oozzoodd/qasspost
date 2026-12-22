@@ -36,7 +36,7 @@ router.get('/report', requireRole('owner', 'admin'), async (req, res) => {
 
   const [ordersRes, shiftsRes, changesRes, lowRes, staffRes] = await Promise.all([
     pool.query(
-      `SELECT id, staff_id, total, status, pay_method, cash_amount, card_amount, pay_parts, items_json,
+      `SELECT id, staff_id, total, status, pay_method, cash_amount, card_amount, pay_parts, items_json, order_type,
          ${LOCAL_DAY('created_at')} AS day
        FROM orders
        WHERE venue_id = $1 AND created_at >= ${TS(2)} AND created_at < ${TS(3)}`,
@@ -78,6 +78,7 @@ router.get('/report', requireRole('owner', 'admin'), async (req, res) => {
 
   // ── Чеки ──
   const byMethod = Object.fromEntries(METHODS.map(m => [m, 0]));
+  const byType = { takeaway: { revenue: 0, count: 0 }, inside: { revenue: 0, count: 0 } };
   const byDay = new Map();
   const byStaff = new Map();
   const dishes = new Map();
@@ -95,6 +96,10 @@ router.get('/report', requireRole('owner', 'admin'), async (req, res) => {
     revenue += o.total;
     count++;
     for (const p of partsOf(o)) if (p.method in byMethod) byMethod[p.method] += Number(p.amount) || 0;
+    if (o.order_type in byType) {
+      byType[o.order_type].revenue += o.total;
+      byType[o.order_type].count++;
+    }
     const day = byDay.get(o.day) || { date: o.day, revenue: 0, count: 0 };
     day.revenue += o.total;
     day.count++;
@@ -122,6 +127,7 @@ router.get('/report', requireRole('owner', 'admin'), async (req, res) => {
     avg: count ? Math.round(revenue / count) : 0,
     cancelled: { count: cancelledCount, amount: cancelledAmount },
     byMethod,
+    byType,
     byDay: [...byDay.values()].sort((a, b) => a.date.localeCompare(b.date)),
     byStaff: [...byStaff.values()]
       .map(s => ({ ...s, name: staffName.get(s.staffId) || null }))
@@ -185,7 +191,7 @@ router.get('/shifts/:id', requireRole('owner', 'admin'), async (req, res) => {
   const [ordersRes, changesRes, staffRes] = await Promise.all([
     pool.query(
       `SELECT id, order_no, staff_id, total, status, pay_method, cash_amount, card_amount, pay_parts, items_json,
-         cash_received, cancelled_by, cancel_reason, ${MS('created_at')} AS at, ${MS('cancelled_at')} AS cancelled_at
+         cash_received, order_type, cancelled_by, cancel_reason, ${MS('created_at')} AS at, ${MS('cancelled_at')} AS cancelled_at
        FROM orders WHERE venue_id = $1 AND shift_id = $2
        ORDER BY created_at, id`,
       [venueId, id]
@@ -225,6 +231,7 @@ router.get('/shifts/:id', requireRole('owner', 'admin'), async (req, res) => {
       at: num(o.at),
       staffName: staffName.get(o.staff_id) || null,
       total: o.total,
+      type: o.order_type,
       parts,
       cashReceived: o.cash_received,
       items: (Array.isArray(o.items_json) ? o.items_json : []).map(i => ({ name: i.name, nameUz: i.name_uz || i.name, qty: Number(i.qty) || 0, price: Number(i.price) || 0 })),

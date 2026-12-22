@@ -25,9 +25,13 @@ async function requireAuth(req, res, next) {
   if (!header || !header.startsWith('Bearer ')) {
     return res.status(401).json({ error: 'Токен не найден. Войдите в систему.' });
   }
-  const token = header.slice(7);
+  let payload;
   try {
-    const payload = jwt.verify(token, JWT_SECRET);
+    payload = jwt.verify(header.slice(7), JWT_SECRET);
+  } catch (err) {
+    return res.status(401).json({ error: 'Неверный или просроченный токен' });
+  }
+  try {
     req.user = payload; // { accountId, venueId, staffId, role, ro? }
 
     // Проверяем статус подписки аккаунта
@@ -63,7 +67,9 @@ async function requireAuth(req, res, next) {
     touchLastSeen(payload.accountId);
     next();
   } catch (err) {
-    return res.status(401).json({ error: 'Неверный или просроченный токен' });
+    // Вход в порядке, это база не ответила: не просим входить заново
+    console.error('auth:', err.message);
+    return res.status(503).json({ error: 'Сервер временно недоступен. Попробуйте ещё раз.' });
   }
 }
 
