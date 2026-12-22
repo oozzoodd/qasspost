@@ -9,6 +9,11 @@ type Name = Record<Lang, string>;
 type PayPart = { method: string; amount: number };
 type SaleLine = { id: number; qty: number; price: number; name?: Name; stock?: boolean };
 
+// Сколько продукта чек списал на самом деле
+export type Used = { productId: number; amount: number };
+// Действие, которое сервер не принял: показываем его кассиру, а не теряем
+export type Rejected = { op: Op; error: string; at: number };
+
 export type Op = { uid: string } & (
   | { type: 'cat.save'; id: string; name: Name; icon: string; tint: string }
   | { type: 'cat.delete'; id: string }
@@ -18,10 +23,11 @@ export type Op = { uid: string } & (
   | { type: 'product.delete'; id: number }
   | { type: 'move'; productId: number; delta: number; kind: string; at: number; by: number; note?: string }
   | { type: 'shift.open'; shift: string; at: number; staffId: number; cashStart: number }
-  | { type: 'shift.close'; shift: string; at: number; cashActual: number }
-  | { type: 'order'; order: string; shift: string; shiftAt: number; no: number; at: number; staffId: number; lines: SaleLine[]; total: number; parts: PayPart[]; cashReceived: number }
+  | { type: 'count'; productId: number; actual: number; at: number; by: number } // пересчёт: сколько насчитали
+  | { type: 'shift.close'; shift: string; at: number; cashActual: number | null } // null — закрыта без пересчёта
+  | { type: 'order'; order: string; shift: string; shiftAt: number; no: number; at: number; staffId: number; lines: SaleLine[]; total: number; parts: PayPart[]; cashReceived: number; orderType: 'takeaway' | 'inside'; used: Used[] }
   | { type: 'order.cancel'; order: string; by: number; at: number }
-  | { type: 'order.edit'; order: string; by: number; at: number; lines: SaleLine[]; total: number; parts: PayPart[]; cashReceived: number }
+  | { type: 'order.edit'; order: string; by: number; at: number; lines: SaleLine[]; total: number; parts: PayPart[]; cashReceived: number; used: Used[] }
 );
 // Действие без uid: uid ставит очередь (у движений склада он свой — тот же, что у движения)
 export type NewOp = Op extends infer T ? (T extends Op ? Omit<T, 'uid'> & { uid?: string } : never) : never;

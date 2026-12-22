@@ -1,7 +1,7 @@
 // Меню кассира: открывается по нажатию на аватар в кассе.
 // Чеки смены, закрытие смены и смена кассира (выход к экрану PIN).
 import React from 'react';
-import { Modal, Pressable, View } from 'react-native';
+import { Modal, Pressable, ScrollView, View, useWindowDimensions } from 'react-native';
 import Animated, { FadeOut } from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { colors, shadow } from '@/theme/tokens';
@@ -32,6 +32,8 @@ export function UserMenu({
   items: Item[];
 }) {
   const insets = useSafeAreaInsets();
+  const { height } = useWindowDimensions();
+  const top = insets.top + 66;
   const c = tint(user.tint);
   return (
     <Modal visible={visible} transparent animationType="none" onRequestClose={onClose} statusBarTranslucent>
@@ -47,7 +49,8 @@ export function UserMenu({
             style={[
               {
                 position: 'absolute',
-                top: insets.top + 66,
+                top,
+                maxHeight: height - top - insets.bottom - 12, // на низком экране список прокручивается
                 right: 12,
                 width: 272,
                 maxWidth: '92%',
@@ -74,6 +77,7 @@ export function UserMenu({
                 </Txt>
               </View>
             </View>
+            <ScrollView style={{ flexGrow: 0 }} bounces={false}>
             {items.map((it) => (
               <PressableScale
                 key={it.label}
@@ -100,6 +104,7 @@ export function UserMenu({
                 ) : null}
               </PressableScale>
             ))}
+            </ScrollView>
           </Animated.View>
         </View>
       ) : null}

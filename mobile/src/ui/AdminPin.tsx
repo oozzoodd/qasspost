@@ -1,7 +1,7 @@
 // Окно «PIN администратора»: выезжает снизу поверх экрана.
 // Верный PIN админа — окно закрывается и включаются права админа. Неверный — точки трясутся.
 import React, { useRef, useState } from "react";
-import { Modal, Pressable, View, useWindowDimensions } from "react-native";
+import { Modal, Pressable, ScrollView, View, useWindowDimensions } from "react-native";
 import Animated from "react-native-reanimated";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { colors, shadow } from "@/theme/tokens";
@@ -11,6 +11,8 @@ import { haptic } from "@/lib/haptics";
 import { Txt } from "./Txt";
 import { Icon } from "./Icon";
 import { Keypad } from "./parts";
+import { pinLockKey, usePinLock } from "@/lib/pinLock";
+import { PinWait } from "./PinWait";
 import { PinDots } from "./PinDots";
 import { PressableScale } from "./PressableScale";
 
@@ -32,9 +34,10 @@ export function AdminPin({ visible, onClose, onSuccess }: Props) {
 }
 
 function PinSheet({ onClose, onSuccess }: Omit<Props, "visible">) {
-  const { t, adminLogin } = useApp();
+  const { t, adminLogin, staff } = useApp();
+  const wait = usePinLock(pinLockKey("admin", staff.filter((s) => s.role !== "cashier"))); // пауза после пяти ошибок
   const insets = useSafeAreaInsets();
-  const { width } = useWindowDimensions();
+  const { width, height } = useWindowDimensions();
   const [pin, setPin] = useState("");
   const [state, setState] = useState<"idle" | "error" | "ok">("idle");
   const busy = useRef(false);
@@ -59,7 +62,7 @@ function PinSheet({ onClose, onSuccess }: Omit<Props, "visible">) {
   };
 
   const onKey = (k: string) => {
-    if (busy.current || state !== "idle") return;
+    if (wait || busy.current || state !== "idle") return;
     if (k === "back") return setPin((p) => p.slice(0, -1));
     if (pin.length >= 4) return;
     const next = pin + k;
@@ -96,6 +99,7 @@ function PinSheet({ onClose, onSuccess }: Omit<Props, "visible">) {
           {
             width: "100%",
             maxWidth: 480,
+            maxHeight: height - insets.top - 8,
             backgroundColor: colors.card,
             borderTopLeftRadius: 28,
             borderTopRightRadius: 28,
@@ -153,30 +157,37 @@ function PinSheet({ onClose, onSuccess }: Omit<Props, "visible">) {
             <Icon name="close" size={18} stroke={2.4} />
           </PressableScale>
         </View>
+        <ScrollView style={{ flexGrow: 0 }} bounces={false}>
         <View
           style={{
             alignItems: "center",
             gap: 14,
-            marginTop: 20,
-            marginBottom: 20,
+            marginTop: height < 560 ? 10 : 20,
+            marginBottom: height < 560 ? 12 : 20,
           }}
         >
-          <Txt
-            v="semibold"
-            size={15}
-            color={state === "error" ? colors.red : colors.muted}
-            style={{ textAlign: "center" }}
-          >
-            {state === "error" ? t("pin.wrong") : t("pin.hint")}
-          </Txt>
+          {wait ? (
+            <PinWait wait={wait} />
+          ) : (
+            <Txt
+              v="semibold"
+              size={15}
+              color={state === "error" ? colors.red : colors.muted}
+              style={{ textAlign: "center" }}
+            >
+              {state === "error" ? t("pin.wrong") : t("pin.hint")}
+            </Txt>
+          )}
           <PinDots count={pin.length} state={state} />
         </View>
         <Keypad
+          style={wait ? { opacity: 0.4 } : undefined}
           onKey={onKey}
           eraseLabel={t("login.erase")}
-          keyHeight={width < 360 ? 54 : 60}
+          keyHeight={height < 560 ? 46 : width < 360 ? 54 : 60}
           gap={8}
         />
+        </ScrollView>
       </Animated.View>
     </View>
   );

@@ -1,0 +1,6 @@
+{
+  "name": "qasso-printer",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Печать чеков Qasso на Bluetooth-принтер (ESC/POS), только Android"
+}

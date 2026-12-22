@@ -2,7 +2,6 @@
 // Нужно один раз на устройство. Можно и просто посмотреть демо без регистрации.
 import React, { useState } from 'react';
 import { View, TextInput, Pressable, type KeyboardTypeOptions } from 'react-native';
-import { router } from 'expo-router';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import Animated from 'react-native-reanimated';
 import { colors, fonts, shadow } from '@/theme/tokens';
@@ -10,6 +9,7 @@ import { motion } from '@/theme/motion';
 import { useApp } from '@/state/app';
 import { ApiError } from '@/lib/api';
 import { Txt } from '@/ui/Txt';
+import { resetTo } from '@/lib/nav';
 import { Button } from '@/ui/Button';
 import { Icon } from '@/ui/Icon';
 import { Segmented } from '@/ui/Segmented';
@@ -137,7 +137,7 @@ export default function ConnectScreen() {
       if (tab === 'login') await connect(login, password);
       else await register({ name: ownerName.trim(), venueName: venueName.trim(), phone: login, password, pin });
       haptic.success();
-      router.replace('/');
+      resetTo('/');
     } catch (e) {
       fail(errorText(e));
     } finally {
@@ -271,7 +271,7 @@ export default function ConnectScreen() {
                 style={{ alignSelf: 'stretch' }}
                 onPress={() => {
                   startDemo();
-                  router.replace('/');
+                  resetTo('/');
                 }}
               />
               <Txt size={13} color={colors.muted} style={{ textAlign: 'center' }}>

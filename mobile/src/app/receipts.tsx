@@ -3,7 +3,7 @@
 // (админ на смене или ввод PIN админа). Удалённый чек не пропадает: он зачёркнут, видно кто и когда.
 // Все изменения пишутся в историю.
 import React, { useEffect, useMemo, useState } from 'react';
-import { View, ScrollView, useWindowDimensions } from 'react-native';
+import { FlatList, View, ScrollView, useWindowDimensions } from 'react-native';
 import { router } from 'expo-router';
 import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 import Animated from 'react-native-reanimated';
@@ -15,6 +15,7 @@ import { Icon, type IconName } from '@/ui/Icon';
 import { PressableScale } from '@/ui/PressableScale';
 import { AdminPin } from '@/ui/AdminPin';
 import { haptic } from '@/lib/haptics';
+import { usePrintOrder } from '@/lib/usePrintOrder';
 
 const pad = (n: number) => String(n).padStart(2, '0');
 const hm = (ts: number) => {
@@ -35,6 +36,12 @@ export default function ReceiptsScreen() {
   const [armed, setArmed] = useState<number | null>(null); // чек, который ждёт подтверждения удаления
   const [pinFor, setPinFor] = useState<null | (() => void)>(null); // что сделать после верного PIN
   const [toast, setToast] = useState<string | null>(null);
+  const { print } = usePrintOrder();
+  const printCopy = async (o: Order) => {
+    setToast(t('prn.printing'));
+    const err = await print(o, true);
+    setToast(t(err ?? 'prn.printed'));
+  };
 
   useEffect(() => {
     if (!user || !shift) router.replace('/');
@@ -159,14 +166,27 @@ export default function ReceiptsScreen() {
     </PressableScale>
   );
 
-  const row = (o: Order, last: boolean) => {
+  const row = (o: Order, first: boolean, last: boolean) => {
     const isOpen = open === o.no;
     const del = !!o.deleted;
     const sub = del
       ? t('rc.deleted', { name: staffName(o.deleted!.by), time: hm(o.deleted!.at) })
       : `${hm(o.createdAt)} · ${payText(o)}${o.edited ? ` · ${t('rc.edited', { name: staffName(o.edited.by) })}` : ''}`;
     return (
-      <Animated.View key={o.no} layout={motion.layout()} style={{ borderBottomWidth: last ? 0 : 1, borderBottomColor: colors.divider }}>
+      <View
+        style={{
+          backgroundColor: colors.card,
+          paddingHorizontal: 14,
+          borderWidth: 1,
+          borderTopWidth: first ? 1 : 0,
+          borderColor: colors.line,
+          borderBottomColor: last ? colors.line : colors.divider,
+          borderTopLeftRadius: first ? 20 : 0,
+          borderTopRightRadius: first ? 20 : 0,
+          borderBottomLeftRadius: last ? 20 : 0,
+          borderBottomRightRadius: last ? 20 : 0,
+        }}
+      >
         <PressableScale
           onPress={() => {
             setOpen(isOpen ? null : o.no);
@@ -217,7 +237,7 @@ export default function ReceiptsScreen() {
             </View>
             {del ? null : (
               <View style={{ flexDirection: 'row', gap: 8 }}>
-                {action(t('rc.print'), 'printer', () => setToast(t('rc.printLater')), 'plain', false, narrow)}
+                {action(t('rc.print'), 'printer', () => printCopy(o), 'plain', false, narrow)}
                 {action(t('rc.edit'), 'edit', () => asAdmin(() => router.push({ pathname: '/receipt-edit', params: { no: String(o.no) } })), 'plain', !admin)}
                 {action(
                   armed === o.no ? t('rc.confirmDelete') : t('rc.delete'),
@@ -237,70 +257,79 @@ export default function ReceiptsScreen() {
             )}
           </Animated.View>
         ) : null}
-      </Animated.View>
+      </View>
     );
   };
 
   return (
     <SafeAreaView style={{ flex: 1, backgroundColor: colors.bg }}>
-      <ScrollView contentContainerStyle={{ padding: 16, paddingBottom: 28, width: '100%', maxWidth: 720, alignSelf: 'center' }}>
-        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 12 }}>
-          <PressableScale onPress={() => router.back()} accessibilityLabel={t('back')} style={{ width: 46, height: 46, borderRadius: 15, borderWidth: 1, borderColor: colors.lineStrong, backgroundColor: colors.card, alignItems: 'center', justifyContent: 'center' }}>
-            <Icon name="back" size={22} stroke={2.4} />
-          </PressableScale>
-          <View style={{ flex: 1, minWidth: 0 }}>
-            <Txt v="display" size={compact ? 18 : 21} numberOfLines={1} accessibilityRole="header">
-              {t('rc.title')}
-            </Txt>
-            <Txt size={13} color={colors.muted} numberOfLines={1}>
-              {t('rc.sub', { name: name(user), n: summary.count, sum: money(summary.revenue) })}
+      {/* список создаёт только видимые чеки: длинная смена открывается так же быстро, как короткая */}
+      <FlatList
+        data={list}
+        keyExtractor={(o) => `${o.createdAt}-${o.no}`}
+        extraData={[open, armed, admin, narrow]}
+        renderItem={({ item, index }) => row(item, index === 0, index === list.length - 1)}
+        initialNumToRender={12}
+        maxToRenderPerBatch={12}
+        windowSize={9}
+        contentContainerStyle={{ padding: 16, paddingBottom: 28, width: '100%', maxWidth: 720, alignSelf: 'center' }}
+        ListHeaderComponent={
+          <View style={{ marginBottom: 12 }}>
+            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 12 }}>
+              <PressableScale onPress={() => router.back()} accessibilityLabel={t('back')} style={{ width: 46, height: 46, borderRadius: 15, borderWidth: 1, borderColor: colors.lineStrong, backgroundColor: colors.card, alignItems: 'center', justifyContent: 'center' }}>
+                <Icon name="back" size={22} stroke={2.4} />
+              </PressableScale>
+              <View style={{ flex: 1, minWidth: 0 }}>
+                <Txt v="display" size={compact ? 18 : 21} numberOfLines={1} accessibilityRole="header">
+                  {t('rc.title')}
+                </Txt>
+                <Txt size={13} color={colors.muted} numberOfLines={1}>
+                  {t('rc.sub', { name: name(user), n: summary.count, sum: money(summary.revenue) })}
+                </Txt>
+              </View>
+            </View>
+
+            <View style={{ marginTop: 14 }}>{banner}</View>
+
+            <ScrollView horizontal showsHorizontalScrollIndicator={false} style={{ marginTop: 12, marginHorizontal: -16, flexGrow: 0 }} contentContainerStyle={{ gap: 8, paddingHorizontal: 16 }}>
+              {filters.map((f) => {
+                const on = f.id === filter;
+                return (
+                  <PressableScale
+                    key={f.id}
+                    onPress={() => {
+                      setFilter(f.id);
+                      setOpen(null);
+                    }}
+                    accessibilityRole="tab"
+                    accessibilityState={{ selected: on }}
+                    style={{ height: 38, paddingHorizontal: 14, borderRadius: 999, borderWidth: 1, borderColor: on ? colors.strong : colors.lineStrong, backgroundColor: on ? colors.strong : colors.card, justifyContent: 'center' }}
+                  >
+                    <Txt v="bold" size={13} color={on ? colors.onStrong : colors.ink} numberOfLines={1}>
+                      {f.label}
+                    </Txt>
+                  </PressableScale>
+                );
+              })}
+            </ScrollView>
+          </View>
+        }
+        ListEmptyComponent={
+          <View style={[{ backgroundColor: colors.card, borderWidth: 1, borderColor: colors.line, borderRadius: 20, alignItems: 'center', paddingVertical: 36, gap: 10 }, shadow.card()]}>
+            <View style={{ width: 56, height: 56, borderRadius: 18, backgroundColor: colors.well, alignItems: 'center', justifyContent: 'center' }}>
+              <Icon name="receipt" size={26} color={colors.muted} />
+            </View>
+            <Txt size={14} color={colors.muted}>
+              {t('rc.empty')}
             </Txt>
           </View>
-        </View>
-
-        <View style={{ marginTop: 14 }}>{banner}</View>
-
-        <ScrollView horizontal showsHorizontalScrollIndicator={false} style={{ marginTop: 12, marginHorizontal: -16, flexGrow: 0 }} contentContainerStyle={{ gap: 8, paddingHorizontal: 16 }}>
-          {filters.map((f) => {
-            const on = f.id === filter;
-            return (
-              <PressableScale
-                key={f.id}
-                onPress={() => {
-                  setFilter(f.id);
-                  setOpen(null);
-                }}
-                accessibilityRole="tab"
-                accessibilityState={{ selected: on }}
-                style={{ height: 38, paddingHorizontal: 14, borderRadius: 999, borderWidth: 1, borderColor: on ? colors.strong : colors.lineStrong, backgroundColor: on ? colors.strong : colors.card, justifyContent: 'center' }}
-              >
-                <Txt v="bold" size={13} color={on ? colors.onStrong : colors.ink} numberOfLines={1}>
-                  {f.label}
-                </Txt>
-              </PressableScale>
-            );
-          })}
-        </ScrollView>
-
-        <View style={[{ marginTop: 12, backgroundColor: colors.card, borderWidth: 1, borderColor: colors.line, borderRadius: 20, paddingHorizontal: 14 }, shadow.card()]}>
-          {list.length === 0 ? (
-            <View style={{ alignItems: 'center', paddingVertical: 36, gap: 10 }}>
-              <View style={{ width: 56, height: 56, borderRadius: 18, backgroundColor: colors.well, alignItems: 'center', justifyContent: 'center' }}>
-                <Icon name="receipt" size={26} color={colors.muted} />
-              </View>
-              <Txt size={14} color={colors.muted}>
-                {t('rc.empty')}
-              </Txt>
-            </View>
-          ) : (
-            list.map((o, i) => row(o, i === list.length - 1))
-          )}
-        </View>
-
-        <Txt size={12} color={colors.muted} style={{ marginTop: 12, marginHorizontal: 4, lineHeight: 18 }}>
-          {t('rc.history')}
-        </Txt>
-      </ScrollView>
+        }
+        ListFooterComponent={
+          <Txt size={12} color={colors.muted} style={{ marginTop: 12, marginHorizontal: 4, lineHeight: 18 }}>
+            {t('rc.history')}
+          </Txt>
+        }
+      />
 
       {toast ? (
         <Animated.View

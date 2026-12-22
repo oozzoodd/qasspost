@@ -1,7 +1,7 @@
 // Экран 3: открытие смены — сколько наличных в кассе на начало дня.
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { View } from 'react-native';
-import { router } from 'expo-router';
+import { router, useFocusEffect } from 'expo-router';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import Animated from 'react-native-reanimated';
 import { colors, money, shadow } from '@/theme/tokens';
@@ -19,9 +19,9 @@ import { KeyboardScroll } from '@/ui/KeyboardScroll';
 const pad = (n: number) => String(n).padStart(2, '0');
 
 export default function ShiftOpenScreen() {
-  const { t, name, user, openShift, lang, logout, online, netLabel, mode } = useApp();
+  const { t, name, user, openShift, lang, logout, online, netLabel, mode, lastCash, catalogAt, adminLogout } = useApp();
   const [now, setNow] = useState(new Date());
-  const [cash, setCash] = useState<number | null>(200000);
+  const [cash, setCash] = useState<number | null>(null); // сумму вводит кассир: заранее вписанная легко остаётся неверной
   const opening = useRef(false);
 
   useEffect(() => {
@@ -29,11 +29,16 @@ export default function ShiftOpenScreen() {
     return () => clearInterval(id);
   }, []);
 
+  // Вернулись из меню или склада — права админа, взятые там по PIN, заканчиваются
+  useFocusEffect(useCallback(() => adminLogout(), [adminLogout]));
+
   if (!user) return null;
   const h = now.getHours();
   const greet = h >= 5 && h < 12 ? 'shift.morning' : h >= 12 && h < 18 ? 'shift.day' : 'shift.evening';
   const c = tint(user.tint);
   const quick = [0, 100000, 200000, 500000];
+  // что на самом деле с интернетом и меню
+  const net = mode === 'demo' ? 'shift.demo' : online === false ? 'shift.noInternet' : online == null ? 'shift.checking' : catalogAt ? 'shift.internet' : 'shift.internetOld';
   // Посмотреть отчёт или поправить меню и склад можно и без смены (например, владельцу ночью)
   const noShift: { icon: IconName; label: string; go: '/report' | '/menu' | '/stock' | '/settings' }[] = [
     ...(mode === 'cloud' && user.role === 'owner' ? [{ icon: 'chart' as const, label: t('menu.report'), go: '/report' as const }] : []),
@@ -49,7 +54,7 @@ export default function ShiftOpenScreen() {
           <PressableScale
             onPress={() => {
               logout();
-              router.replace('/login');
+              router.replace('/');
             }}
             accessibilityLabel={t('back')}
             style={{ width: 46, height: 46, borderRadius: 23, backgroundColor: c.bg, alignItems: 'center', justifyContent: 'center' }}
@@ -89,7 +94,7 @@ export default function ShiftOpenScreen() {
           <Txt v="bold" size={15}>
             {t('shift.cashStart')}
           </Txt>
-          <MoneyInput value={cash} onChange={setCash} size={28} height={68} unit={t('sum')} label={t('shift.cashStart')} />
+          <MoneyInput value={cash} onChange={setCash} size={28} height={68} unit={t('sum')} label={t('shift.cashStart')} placeholder="" />
           <View style={{ flexDirection: 'row', gap: 8 }}>
             {quick.map((q) => {
               const on = q === cash;
@@ -108,6 +113,23 @@ export default function ShiftOpenScreen() {
               );
             })}
           </View>
+          {lastCash != null && !quick.includes(lastCash) && cash !== lastCash ? (
+            <PressableScale
+              onPress={() => setCash(lastCash)}
+              feedback="select"
+              accessibilityRole="button"
+              style={{ minHeight: 44, borderRadius: 14, borderWidth: 1, borderColor: colors.lineStrong, backgroundColor: colors.card, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 12, paddingVertical: 8 }}
+            >
+              <Txt v="bold" size={13} style={{ textAlign: 'center' }}>
+                {t('shift.likeClosed', { sum: money(lastCash) })}
+              </Txt>
+            </PressableScale>
+          ) : null}
+          {cash == null ? (
+            <Txt size={13} color={colors.muted}>
+              {t('shift.needCash')}
+            </Txt>
+          ) : null}
         </Animated.View>
 
         <Animated.View entering={motion.enter(140)} style={[{ marginTop: 20, backgroundColor: colors.card, borderRadius: 20, borderWidth: 1, borderColor: colors.line, paddingHorizontal: 16 }, shadow.card()]}>
@@ -116,9 +138,9 @@ export default function ShiftOpenScreen() {
               <Icon name="wifi" size={18} color={online === false ? colors.goldInk : colors.greenInk} />
             </View>
             <Txt v="semibold" size={15} style={{ flex: 1 }}>
-              {t(online === false ? 'shift.noInternet' : 'shift.internet')}
+              {t(net)}
             </Txt>
-            {online === false ? null : <Icon name="check" size={20} color={colors.green} stroke={2.6} />}
+            {net !== 'shift.internet' ? null : <Icon name="check" size={20} color={colors.green} stroke={2.6} />}
           </View>
         </Animated.View>
 
@@ -148,10 +170,11 @@ export default function ShiftOpenScreen() {
           <Button
             title={t('shift.open')}
             icon="unlock"
+            disabled={cash == null}
             onPress={() => {
-              if (opening.current) return;
+              if (opening.current || cash == null) return;
               opening.current = true;
-              openShift(cash ?? 0);
+              openShift(cash);
               router.replace('/pos');
             }}
           />

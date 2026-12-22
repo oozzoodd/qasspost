@@ -6,6 +6,7 @@ import { useApp } from '@/state/app';
 import type { Product, Unit } from '@/data/demo';
 import { fmtQty, unitLabel } from '@/lib/units';
 import { haptic } from '@/lib/haptics';
+import { finder } from '@/lib/search';
 import { Txt } from './Txt';
 import { Icon } from './Icon';
 import { Button } from './Button';
@@ -31,9 +32,9 @@ export function ProductPicker({ onPick, exclude = [], onNew }: { onPick: (p: Pro
   const { t, name, products } = useApp();
   const [q, setQ] = useState('');
   const list = useMemo(() => {
-    const qq = q.trim().toLowerCase();
-    return products.filter((p) => !exclude.includes(p.id) && (!qq || name(p).toLowerCase().includes(qq)));
-  }, [products, q, name, exclude]);
+    const found = finder(q);
+    return products.filter((p) => !exclude.includes(p.id) && found(p));
+  }, [products, q, exclude]);
   return (
     <View style={{ gap: 10 }}>
       <View style={{ height: 46, borderRadius: 14, backgroundColor: colors.card, borderWidth: 1, borderColor: colors.line, flexDirection: 'row', alignItems: 'center', gap: 10, paddingHorizontal: 12 }}>

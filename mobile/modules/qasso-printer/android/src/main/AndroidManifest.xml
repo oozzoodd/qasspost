@@ -1,0 +1,8 @@
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+  <!-- Android 11 и старше -->
+  <uses-permission android:name="android.permission.BLUETOOTH" android:maxSdkVersion="30" />
+  <!-- Android 12+: приложение спрашивает это разрешение при выборе принтера -->
+  <uses-permission android:name="android.permission.BLUETOOTH_CONNECT" />
+  <!-- Приложение ставится и на устройства без Bluetooth, просто без печати -->
+  <uses-feature android:name="android.hardware.bluetooth" android:required="false" />
+</manifest>

@@ -13,6 +13,7 @@ import type { Product } from '@/data/demo';
 import { longDate } from '@/i18n/strings';
 import { fmtQty, num } from '@/lib/units';
 import { askPermission } from '@/lib/notify';
+import { finder } from '@/lib/search';
 import { Txt } from '@/ui/Txt';
 import { Icon } from '@/ui/Icon';
 import { Button } from '@/ui/Button';
@@ -42,9 +43,8 @@ export default function StockScreen() {
   }, [user]);
 
   const list = useMemo(() => {
-    const qq = q.trim().toLowerCase();
     return products
-      .filter((p) => !qq || name(p).toLowerCase().includes(qq))
+      .filter(finder(q))
       .sort((a, b) => order[statusOf(a)] - order[statusOf(b)] || name(a).localeCompare(name(b)));
   }, [products, q, name]);
 
@@ -205,7 +205,7 @@ export default function StockScreen() {
         {list.map((p, i) => {
           const look = statusLook(statusOf(p));
           return (
-            <Animated.View key={p.id} layout={motion.layout()}>
+            <View key={p.id}>
               <PressableScale
                 onPress={() => asAdmin(() => setProdSheet({ open: true, p }))}
                 scaleTo={0.98}
@@ -232,7 +232,7 @@ export default function StockScreen() {
                   </Txt>
                 </View>
               </PressableScale>
-            </Animated.View>
+            </View>
           );
         })}
         {list.length === 0 ? (

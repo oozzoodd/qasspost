@@ -1,7 +1,7 @@
 // Экран 2: вход кассира — выбор сотрудника и PIN-код.
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { View, Pressable, useWindowDimensions, ScrollView } from 'react-native';
-import { router } from 'expo-router';
+import { router, useLocalSearchParams } from 'expo-router';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import Animated, { useAnimatedStyle, useSharedValue, withTiming } from 'react-native-reanimated';
 import { colors } from '@/theme/tokens';
@@ -9,9 +9,12 @@ import { motion } from '@/theme/motion';
 import { useApp } from '@/state/app';
 import { venue as demoVenue, type Staff } from '@/data/demo';
 import { Txt } from '@/ui/Txt';
+import { resetTo } from '@/lib/nav';
 import { Icon } from '@/ui/Icon';
 import { Keypad, NetPill, tint } from '@/ui/parts';
 import { PressableScale } from '@/ui/PressableScale';
+import { PinWait } from '@/ui/PinWait';
+import { pinLockKey, usePinLock } from '@/lib/pinLock';
 import { PinDots } from '@/ui/PinDots';
 import { haptic } from '@/lib/haptics';
 
@@ -51,9 +54,14 @@ function Avatar({ s, selected, onPress, size, lang }: { s: Staff; selected: bool
 }
 
 export default function LoginScreen() {
-  const { t, lang, login, shift, staff: staffList, mode, session, venueName, accountIssue, online, netLabel, refreshAccount } = useApp();
-  const { width } = useWindowDimensions();
+  const { t, lang, login, shift, staff: allStaff, mode, session, venueName, accountIssue, online, netLabel, refreshAccount } = useApp();
+  // ?as=owner — вход владельца в панель (отчёты без кассы): в списке только владелец
+  const { as } = useLocalSearchParams<{ as?: string }>();
+  const ownerOnly = as === 'owner';
+  const staffList = ownerOnly ? allStaff.filter((s) => s.role === 'owner') : allStaff;
+  const { width, height } = useWindowDimensions();
   const wide = width >= 900;
+  const low = height < 760; // невысокий планшет (например, 1024×600): всё плотнее, чтобы клавиатура поместилась целиком
   const [selId, setSelId] = useState<number | null>(staffList[0]?.id ?? null);
   const sel: Staff | undefined = staffList.find((s) => s.id === selId) ?? staffList[0];
   // в демо — адрес бургерной, у настоящей точки — имя владельца
@@ -70,6 +78,7 @@ export default function LoginScreen() {
   }, [mode]);
   const [pin, setPin] = useState('');
   const [state, setState] = useState<'idle' | 'error' | 'ok'>('idle');
+  const wait = usePinLock(sel ? pinLockKey(`s${sel.id}`, [sel]) : ''); // пауза после пяти ошибок
   const busy = useRef(false); // пока проверяем PIN, новые нажатия не принимаем
 
   const submit = useCallback(
@@ -77,7 +86,7 @@ export default function LoginScreen() {
       if (sel && (await login(sel.id, code))) {
         setState('ok');
         haptic.success();
-        setTimeout(() => router.replace(shift ? '/pos' : '/shift-open'), 300);
+        setTimeout(() => resetTo(ownerOnly ? '/report?panel=1' : shift ? '/pos' : '/shift-open'), 300);
       } else {
         setState('error');
         haptic.error();
@@ -88,11 +97,11 @@ export default function LoginScreen() {
         }, 600);
       }
     },
-    [sel, login, shift]
+    [sel, login, shift, ownerOnly]
   );
 
   const onKey = (k: string) => {
-    if (busy.current || state !== 'idle') return;
+    if (wait || busy.current || state !== 'idle') return;
     if (k === 'back') return setPin((p) => p.slice(0, -1));
     if (pin.length >= 4) return;
     const next = pin + k;
@@ -105,9 +114,13 @@ export default function LoginScreen() {
 
   const pinBlock = (
     <View style={{ alignItems: 'center', gap: 14 }}>
-      <Txt v="semibold" size={16} color={state === 'error' ? colors.red : colors.muted} numberOfLines={1}>
-        {state === 'error' ? t('login.wrong') : sel ? t('login.enterPinName', { name: sel.name[lang] }) : ''}
-      </Txt>
+      {wait ? (
+        <PinWait wait={wait} owner={sel?.role === 'owner'} />
+      ) : (
+        <Txt v="semibold" size={16} color={state === 'error' ? colors.red : colors.muted} numberOfLines={1}>
+          {state === 'error' ? t('login.wrong') : sel ? t('login.enterPinName', { name: sel.name[lang] }) : ''}
+        </Txt>
+      )}
       <PinDots count={pin.length} state={state} />
     </View>
   );
@@ -163,7 +176,7 @@ export default function LoginScreen() {
     </Animated.View>
   ) : null;
 
-  const keypad = <Keypad onKey={onKey} keyHeight={wide ? 68 : 62} eraseLabel={t('login.erase')} />;
+  const keypad = <Keypad style={wait ? { opacity: 0.4 } : undefined} onKey={onKey} keyHeight={wide ? (low ? Math.max(48, Math.min(62, Math.floor((height - 350) / 4))) : 68) : 62} eraseLabel={t('login.erase')} />;
 
   const langChip = (onHero: boolean) => (
     <PressableScale
@@ -183,7 +196,7 @@ export default function LoginScreen() {
     // Планшет: слева фирменная панель, справа PIN
     return (
       <View style={{ flex: 1, flexDirection: 'row', backgroundColor: colors.bg }}>
-        <View style={{ width: 460, backgroundColor: colors.hero, padding: 56, overflow: 'hidden' }}>
+        <View style={{ width: 460, backgroundColor: colors.hero, padding: low ? 40 : 56, overflow: 'hidden' }}>
           <View pointerEvents="none" style={{ position: 'absolute', right: -150, bottom: -150, width: 440, height: 440, borderRadius: 220, borderWidth: 70, borderColor: 'rgba(255,106,69,0.16)' }} />
           <Animated.Image entering={motion.fade()} source={icon} style={{ width: 84, height: 84 }} />
           <View style={{ flexDirection: 'row', marginTop: 22 }}>
@@ -209,19 +222,21 @@ export default function LoginScreen() {
             </View>
           </View>
         </View>
-        <SafeAreaView style={{ flex: 1, alignItems: 'center', paddingTop: 48, paddingBottom: 32 }}>
+        <SafeAreaView style={{ flex: 1 }}>
+         <ScrollView contentContainerStyle={{ flexGrow: 1, alignItems: 'center', paddingTop: low ? 20 : 48, paddingBottom: low ? 14 : 32 }} bounces={false}>
           {issueBanner}
-          <Txt v="display" size={30} accessibilityRole="header" style={{ marginTop: issueBanner ? 20 : 0 }}>
-            {t('login.who')}
+          <Txt v="display" size={low ? 24 : 30} accessibilityRole="header" style={{ marginTop: issueBanner ? 20 : 0 }}>
+            {ownerOnly ? t('start.ownerPin') : t('login.who')}
           </Txt>
-          <View style={{ marginTop: 28 }}>{staffRow(76)}</View>
-          <View style={{ marginTop: 32 }}>{pinBlock}</View>
-          <View style={{ marginTop: 26, width: 380 }}>{keypad}</View>
+          <View style={{ marginTop: low ? 14 : 28 }}>{staffRow(low ? 60 : 76)}</View>
+          <View style={{ marginTop: low ? 16 : 32 }}>{pinBlock}</View>
+          <View style={{ marginTop: low ? 14 : 26, width: 380 }}>{keypad}</View>
           {mode === 'demo' ? (
-            <Txt size={13} color={colors.muted} style={{ marginTop: 'auto' }}>
+            <Txt size={13} color={colors.muted} style={{ marginTop: 'auto', paddingTop: 10 }}>
               {t('login.demo')}
             </Txt>
           ) : null}
+         </ScrollView>
         </SafeAreaView>
       </View>
     );
@@ -245,7 +260,7 @@ export default function LoginScreen() {
 
         {issueBanner ? <View style={{ marginTop: 18 }}>{issueBanner}</View> : null}
         <Txt v="display" size={24} style={{ marginTop: issueBanner ? 18 : 26 }} accessibilityRole="header">
-          {t('login.who')}
+          {ownerOnly ? t('start.ownerPin') : t('login.who')}
         </Txt>
         <View style={{ marginTop: 16 }}>{staffRow(60)}</View>
         <View style={{ marginTop: 24 }}>{pinBlock}</View>

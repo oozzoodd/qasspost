@@ -18,6 +18,9 @@ import { MoneyInput } from '@/ui/MoneyInput';
 import { Keypad } from '@/ui/parts';
 import { PressableScale } from '@/ui/PressableScale';
 import { KeyboardScroll } from '@/ui/KeyboardScroll';
+import { QrCard } from '@/ui/QrCard';
+import { Sheet } from '@/ui/Sheet';
+import { qrFor, usePayQr } from '@/lib/payqr';
 
 type Second = Exclude<PayMethod, 'cash'>;
 const methodIcon: Record<PayMethod, IconName> = { cash: 'cash', card: 'card', click: 'qr', payme: 'qr' };
@@ -65,7 +68,7 @@ function Chip({ label, on, onPress }: { label: string; on: boolean; onPress: () 
 }
 
 export default function PayScreen() {
-  const { t, name, cartLines, cartTotal, cartCount, orderNo, orderType, completeOrder } = useApp();
+  const { t, name, cartLines, cartTotal, cartCount, orderNo, orderType, completeOrder, session } = useApp();
   const { width } = useWindowDimensions();
   const wide = width >= 900;
   const compact = width < 360; // узкий телефон: прячем лишние иконки и подписи, чтобы ничего не наезжало
@@ -76,10 +79,12 @@ export default function PayScreen() {
   const [received, setReceived] = useState<number | null>(null); // один способ, наличные: сколько дал покупатель (пусто = без сдачи)
   const [cashPart, setCashPart] = useState<number | null>(null); // смешанная: сколько наличными
   const [second, setSecond] = useState<Second>('card'); // смешанная: куда уходит остаток
+  const payQr = usePayQr(session?.venue.id ?? null);
+  const [qrOpen, setQrOpen] = useState(false); // смешанная: QR для остатка
   const paying = useRef(false); // защита от двойного нажатия «Оплатить»
 
   useEffect(() => {
-    if (cartCount === 0 && !paying.current) router.replace('/pos');
+    if (cartCount === 0 && !paying.current) router.dismissTo('/pos'); // к кассе под этим экраном, а не к её копии
   }, [cartCount]);
 
   const mLabel = (m: PayMethod) => t(`pay.${m}`);
@@ -179,6 +184,16 @@ export default function PayScreen() {
     </Animated.View>
   );
 
+  // Click и Payme: QR заведения, если владелец его добавил
+  const qrOf = (m: PayMethod) => (m === 'click' || m === 'payme' ? qrFor(payQr, m) : undefined);
+  const qrUri = qrOf(method);
+  const restQr = qrOf(second);
+  const qrBlock = qrUri ? (
+    <Animated.View key={'qr' + method} entering={motion.fade()} style={{ borderRadius: 20, backgroundColor: colors.card, borderWidth: 1, borderColor: colors.line, padding: 16 }}>
+      <QrCard uri={qrUri} sum={total} size={wide ? 280 : Math.min(240, width - 100)} />
+    </Animated.View>
+  ) : null;
+
   const cardBlock = (
     <Animated.View key={'card' + method} entering={motion.fade()} style={{ borderRadius: 16, backgroundColor: colors.card, borderWidth: 1, borderColor: colors.line, padding: 16, flexDirection: 'row', alignItems: 'center', gap: 12 }}>
       <View style={{ width: 44, height: 44, borderRadius: 14, backgroundColor: colors.well, alignItems: 'center', justifyContent: 'center' }}>
@@ -187,6 +202,13 @@ export default function PayScreen() {
       <Txt v="semibold" size={15} style={{ flex: 1 }}>
         {mLabel(method)} · {method === 'card' ? t('pay.terminal') : t('pay.qr')}
       </Txt>
+      {method === 'card' ? null : (
+        <PressableScale onPress={() => router.push('/pay-qr')} accessibilityRole="button" style={{ height: 42, paddingHorizontal: 12, borderRadius: 12, borderWidth: 1, borderColor: colors.lineStrong, justifyContent: 'center' }}>
+          <Txt v="bold" size={13}>
+            {t('qr.add')}
+          </Txt>
+        </PressableScale>
+      )}
     </Animated.View>
   );
 
@@ -235,6 +257,7 @@ export default function PayScreen() {
             </Choice>
           ))}
         </View>
+        {restQr ? <Button kind="secondary" icon="qr" title={t('qr.show')} height={48} size={15} disabled={!!mixError} onPress={() => setQrOpen(true)} /> : null}
       </View>
 
       {mixError ? (
@@ -245,8 +268,14 @@ export default function PayScreen() {
     </Animated.View>
   );
 
-  const body = mode === 'mixed' ? mixedBlock : method === 'cash' ? cashBlock : cardBlock;
+  const body = mode === 'mixed' ? mixedBlock : method === 'cash' ? cashBlock : (qrBlock ?? cardBlock);
   const showKeypad = mode === 'mixed' || method === 'cash';
+
+  const qrSheet = (
+    <Sheet open={qrOpen && !!restQr} onClose={() => setQrOpen(false)} title={mLabel(second)} closeLabel={t('back')}>
+      {() => (restQr ? <QrCard uri={restQr} sum={rest} size={Math.min(280, width - 80)} /> : null)}
+    </Sheet>
+  );
 
   const backBtn = (
     <PressableScale onPress={() => router.back()} accessibilityLabel={t('back')} style={{ width: 46, height: 46, borderRadius: 15, borderWidth: 1, borderColor: colors.lineStrong, backgroundColor: colors.card, alignItems: 'center', justifyContent: 'center' }}>
@@ -320,6 +349,7 @@ export default function PayScreen() {
             <Button style={{ marginTop: 'auto' }} height={64} size={19} icon="check" title={t('pay.pay', { sum: money(total) })} disabled={!canPay} onPress={pay} />
           </KeyboardScroll>
         </SafeAreaView>
+        {qrSheet}
       </View>
     );
   }
@@ -363,6 +393,7 @@ export default function PayScreen() {
         <View style={{ flexGrow: 1, minHeight: 16 }} />
         <Button title={t('pay.pay', { sum: money(total) })} disabled={!canPay} onPress={pay} />
       </KeyboardScroll>
+      {qrSheet}
     </SafeAreaView>
   );
 }

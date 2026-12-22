@@ -1,13 +1,14 @@
 // Общее состояние приложения: язык, кассир, смена, текущий заказ и сохранённые заказы.
 // Всё важное сразу записывается на устройство, поэтому касса работает и без интернета.
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
+import { AppState } from 'react-native';
 import { load, save } from '@/lib/storage';
-import { strings, type Lang, type StrKey } from '@/i18n/strings';
-import { demoCategories, demoMenu, demoProducts, demoRecipes, staff as demoStaff, venue as demoVenue, type Category, type MenuItem, type Product, type Staff } from '@/data/demo';
-import { api, ApiError, type LoginRes } from '@/lib/api';
+import { fill, strings, type Lang, type StrKey } from '@/i18n/strings';
+import { demoCategories, demoMenu, demoProducts, demoRecipes, staff as demoStaff, venue as demoVenue, type Category, type MenuItem, type Product, type RecipeLine, type Staff } from '@/data/demo';
+import { api, ApiError, type ApiVenue, type LoginRes } from '@/lib/api';
 import { fetchCatalog, type Catalog } from './catalog';
-import { checkPin, fetchDevice, issueOf, pinMatchesLocal, staffFromDevice, whoseServerPin, type AccountIssue, type Session } from './account';
-import { BATCH, catOp, dishOp, isCatalogOp, newUid, orderUid, productOp, push, remapper, shiftUid, tempId, type IdMap, type NewOp, type Op } from './sync';
+import { checkPin, fetchDevice, issueOf, staffFromDevice, type AccountIssue, type Session } from './account';
+import { BATCH, catOp, dishOp, isCatalogOp, newUid, orderUid, productOp, push, remapper, shiftUid, tempId, type IdMap, type NewOp, type Op, type Rejected, type Used } from './sync';
 import { notifyNow, remindCount } from '@/lib/notify';
 import { dropPhoto } from '@/lib/photos';
 import { applyTheme, type ThemeName } from '@/theme/tokens';
@@ -16,7 +17,8 @@ export type PayMethod = 'cash' | 'card' | 'click' | 'payme';
 export type PayPart = { method: PayMethod; amount: number };
 export type Shift = { openedAt: number; cashStart: number; staffId: number };
 // name — название на момент продажи: чек остаётся читаемым, даже если блюдо потом переименуют или удалят
-export type OrderLine = { id: number; qty: number; price: number; name?: Record<Lang, string> };
+// recipe — техкарта на тот же момент: по ней чек изменяют, даже если рецепт потом поменяли
+export type OrderLine = { id: number; qty: number; price: number; name?: Record<Lang, string>; recipe?: RecipeLine[] };
 export type Order = {
   no: number;
   createdAt: number;
@@ -31,6 +33,7 @@ export type Order = {
   shiftAt?: number; // к какой смене относится (время её открытия)
   deleted?: { by: number; at: number }; // удалён админом: кто и когда
   edited?: { by: number; at: number }; // последний раз изменён админом
+  used?: Used[]; // сколько продуктов чек списал на самом деле: столько же вернётся при удалении
 };
 
 // Запись в истории: каждое изменение и удаление чека. Владелец потом видит это в отчётах.
@@ -55,11 +58,46 @@ export type StockMove = {
   note?: string;
   synced?: boolean; // true — уже учтено на сервере; пока нет — прибавляется к остаткам с сервера
   uid?: string; // id в очереди отправки (только на подключённой кассе)
+  actual?: number; // пересчёт: сколько насчитали
 };
 export type StockPeriod = 'day' | 'week' | 'month';
 export type StockSettings = { period: StockPeriod; lastCount: number | null; notify: boolean };
 
+const DEFAULT_STOCK: StockSettings = { period: 'week', lastCount: null, notify: true };
+const DEMO_ORDER_NO = 148; // в демо нумерация начинается не с единицы, чтобы касса выглядела живой
+
 const round3 = (n: number) => Math.round(n * 1000) / 1000;
+const wait = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
+
+// На устройстве храним последние 500 чеков и все чеки текущей смены, сколько бы их ни было:
+// по ним считаются выручка и наличные
+const ORDERS_MAX = 500;
+const keepOrders = (list: Order[], since?: number) => (list.length <= ORDERS_MAX ? list : list.filter((o, i) => i < ORDERS_MAX || (since != null && o.createdAt >= since)));
+
+const mapOf = (used: Used[]) => new Map(used.map((u) => [u.productId, u.amount]));
+const listOf = (m: Map<number, number>): Used[] => [...m].filter(([, amount]) => amount > 0).map(([productId, amount]) => ({ productId, amount: round3(amount) }));
+
+// Данные точки, которые касса откладывает при отключении. Подключат ту же точку снова — всё вернётся,
+// и неотправленные чеки уйдут на сервер. Подключат другую — чужие данные ей не покажутся.
+type Kept = {
+  outbox: Op[];
+  rejected?: Rejected[];
+  menu?: MenuItem[];
+  categories?: Category[];
+  products?: Product[];
+  moves?: StockMove[];
+  orders?: Order[];
+  history?: HistoryEntry[];
+  stock?: StockSettings;
+  orderNo?: number;
+};
+const keptKey = (venueId: number) => `kept:${venueId}`;
+
+const withDemoRecipes = (list: MenuItem[]) =>
+  list.map((x) => {
+    const demo = demoMenu.find((d) => d.id === x.id);
+    return !x.recipe && demoRecipes[x.id] && demo && demo.name.ru === x.name.ru ? { ...x, recipe: demoRecipes[x.id] } : x;
+  });
 const isAdmin = (s: Staff) => s.role === 'admin' || s.role === 'owner';
 
 // Следующий пересчёт: через выбранный период после прошлого, в 9:00
@@ -137,11 +175,18 @@ type Ctx = {
   pending: number; // сколько действий ещё не отправлено на сервер
   netLabel: string; // «Онлайн» / «Офлайн» и сколько ждёт отправки
   venueName: string;
+  receiptText: { header: string | null; footer: string | null }; // текст сверху и снизу печатного чека
   staff: Staff[];
   connect: (login: string, password: string) => Promise<void>;
   register: (p: { name: string; venueName: string; phone: string; password: string; pin: string }) => Promise<void>;
-  startDemo: () => void;
-  disconnect: () => void;
+  startDemo: () => Promise<void>;
+  disconnect: () => Promise<void>;
+  disconnecting: boolean; // отправляем последние чеки перед отключением
+  renameVenue: (name: string) => Promise<void>;
+  catalogAt: number | null; // когда меню последний раз обновилось с сервера
+  rejected: Rejected[]; // что сервер не принял
+  retryRejected: () => void;
+  dismissRejected: () => void;
   refreshAccount: () => Promise<void>;
 
   user: Staff | null;
@@ -149,6 +194,7 @@ type Ctx = {
   logout: () => void;
 
   shift: Shift | null;
+  lastCash: number | null; // сколько наличных насчитали при закрытии прошлой смены
   openShift: (cashStart: number) => void;
   summary: ShiftSummary | null;
   closeShift: (cashActual: number) => void;
@@ -188,14 +234,14 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   const [shift, setShift] = useState<Shift | null>(null);
   const [cart, setCart] = useState<Record<number, number>>({});
   const [orderType, setOrderType] = useState<'takeaway' | 'inside'>('takeaway');
-  const [orderNo, setOrderNo] = useState(148);
+  const [orderNo, setOrderNo] = useState(DEMO_ORDER_NO);
   const [orders, setOrders] = useState<Order[]>([]);
   const [history, setHistory] = useState<HistoryEntry[]>([]);
   const [menu, setMenu] = useState<MenuItem[]>(demoMenu);
   const [categories, setCategories] = useState<Category[]>(demoCategories);
   const [products, setProducts] = useState<Product[]>(demoProducts);
   const [moves, setMoves] = useState<StockMove[]>([]);
-  const [stock, setStockState] = useState<StockSettings>({ period: 'week', lastCount: null, notify: true });
+  const [stock, setStockState] = useState<StockSettings>(DEFAULT_STOCK);
   const [adminId, setAdminId] = useState<number | null>(null);
   const [session, setSession] = useState<Session | null>(null);
   const [demo, setDemo] = useState(false);
@@ -208,10 +254,14 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   // меню с сервера не загружаем поверх, чтобы не потерять их.
   const outboxRef = useRef<Op[]>([]);
   const [pending, setPending] = useState(0);
-  const latest = useRef<{ menu: MenuItem[]; moves: StockMove[] }>({ menu: demoMenu, moves: [] });
+  const [rejected, setRejected] = useState<Rejected[]>([]);
+  const [catalogAt, setCatalogAt] = useState<number | null>(null);
+  const [lastCash, setLastCash] = useState<number | null>(null);
+  const [disconnecting, setDisconnecting] = useState(false);
+  const latest = useRef({ menu, categories, products, moves, orders, history, stock, orderNo, shift, rejected });
   useEffect(() => {
-    latest.current = { menu, moves };
-  }, [menu, moves]);
+    latest.current = { menu, categories, products, moves, orders, history, stock, orderNo, shift, rejected };
+  }, [menu, categories, products, moves, orders, history, stock, orderNo, shift, rejected]);
 
   // Загружаем сохранённое с устройства при запуске
   useEffect(() => {
@@ -230,13 +280,15 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       setCloudStaff(cs);
       outboxRef.current = queue;
       setPending(queue.length);
+      setRejected(await load<Rejected[]>('rejected', []));
+      setLastCash(await load<number | null>('lastCash', null));
       const [l, th, ob, u, s, n, o, h, m, c, pr, mv, st, seeded] = await Promise.all([
         load<Lang | null>('lang', null),
         load<ThemeName>('theme', 'light'),
         load<boolean>('onboarded', false),
         load<number | null>('user', null),
         load<Shift | null>('shift', null),
-        load<number>('orderNo', 148),
+        load<number>('orderNo', ses ? 1 : DEMO_ORDER_NO),
         load<Order[]>('orders', []),
         load<HistoryEntry[]>('history', []),
         load<MenuItem[] | null>('menu', null),
@@ -258,16 +310,11 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       setOrders(o);
       setHistory(h);
       // Склад впервые: подставляем демо-продукты и техкарты к блюдам стартового меню
-      const withRecipes = (list: MenuItem[]) =>
-        list.map((x) => {
-          const demo = demoMenu.find((d) => d.id === x.id);
-          return !x.recipe && demoRecipes[x.id] && demo && demo.name.ru === x.name.ru ? { ...x, recipe: demoRecipes[x.id] } : x;
-        });
       if (pr) setProducts(pr);
       if (seeded) setMenu(m ?? demoMenu);
       else {
         // один раз: техкарты стартового меню сохраняем на устройство
-        const seededMenu = withRecipes(m ?? demoMenu);
+        const seededMenu = withDemoRecipes(m ?? demoMenu);
         setMenu(seededMenu);
         save('menu', seededMenu);
         save('recipesSeeded', true);
@@ -297,9 +344,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   const dict = strings[lang];
   const t = useCallback(
     (key: StrKey, vars?: Record<string, string | number>) => {
-      let s = dict[key] ?? key;
-      if (vars) for (const k of Object.keys(vars)) s = s.replace(`{${k}}`, String(vars[k]));
-      return s;
+      return fill(dict[key] ?? key, vars);
     },
     [dict]
   );
@@ -331,17 +376,43 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     [writeOutbox]
   );
 
-  // Меню, категории и склад с сервера. fresh — другая точка: фото и движения старой не переносим.
-  const applyCatalog = useCallback((c: Catalog, fresh: boolean) => {
+  const writeRejected = useCallback((next: Rejected[]) => {
+    latest.current.rejected = next;
+    setRejected(next);
+    save('rejected', next.length ? next : null);
+  }, []);
+  // Отправить непринятое ещё раз: с новым uid, ведь прежний сервер уже запомнил как отклонённый
+  const retryRejected = useCallback(() => {
+    const ops = latest.current.rejected.map((r) => ({ ...r.op, uid: newUid() }));
+    writeRejected([]);
+    enqueue(ops);
+  }, [enqueue, writeRejected]);
+  const dismissRejected = useCallback(() => writeRejected([]), [writeRejected]);
+
+  // Меню, категории и склад с сервера
+  const applyCatalog = useCallback((c: Catalog) => {
     const { menu: old, moves: mv } = latest.current;
     // фото блюд хранятся только на этом телефоне — оставляем их у тех же блюд
-    const photos = new Map(fresh ? [] : old.filter((m) => m.photo).map((m) => [m.id, m.photo!] as const));
-    for (const m of old) if (m.photo && (fresh || !c.menu.some((x) => x.id === m.id))) dropPhoto(m.photo);
+    const photos = new Map(old.filter((m) => m.photo).map((m) => [m.id, m.photo!] as const));
+    for (const m of old) if (m.photo && !c.menu.some((x) => x.id === m.id)) dropPhoto(m.photo);
     const nextMenu = c.menu.map((m) => (photos.has(m.id) ? { ...m, photo: photos.get(m.id) } : m));
     // к остаткам с сервера прибавляем движения, которые сервер ещё не видел (продажи без интернета и т.п.)
-    const pending = new Map<number, number>();
-    if (!fresh) for (const m of mv) if (!m.synced) pending.set(m.productId, (pending.get(m.productId) ?? 0) + m.delta);
-    const nextProducts = c.products.map((p) => (pending.has(p.id) ? { ...p, qty: Math.max(0, Math.round((p.qty + pending.get(p.id)!) * 1000) / 1000) } : p));
+    // (moves — новые сверху, поэтому идём с конца; пересчёт заменяет остаток целиком)
+    const pending = new Map<number, { counted?: number; delta: number }>();
+    for (let i = mv.length - 1; i >= 0; i--) {
+      const m = mv[i];
+      if (m.synced || !m.uid) continue;
+      if (m.actual != null) pending.set(m.productId, { counted: m.actual, delta: 0 });
+      else {
+        const x = pending.get(m.productId) ?? { delta: 0 };
+        pending.set(m.productId, { ...x, delta: x.delta + m.delta });
+      }
+    }
+    const nextProducts = c.products.map((p) => {
+      const x = pending.get(p.id);
+      return x ? { ...p, qty: Math.max(0, round3((x.counted ?? p.qty) + x.delta)) } : p;
+    });
+    setCatalogAt(Date.now());
     setMenu(nextMenu);
     save('menu', nextMenu);
     setCategories(c.categories);
@@ -425,6 +496,10 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   const mode: Ctx['mode'] = session ? 'cloud' : demo ? 'demo' : null;
   const staffList = session ? cloudStaff : demoStaff;
   const venueName = session ? session.venue.name : demoVenue.name;
+  const receiptText = useMemo(
+    () => (session ? { header: session.venue.receipt_header ?? null, footer: session.venue.receipt_footer ?? null } : { header: demoVenue.address[lang], footer: null }),
+    [session, lang]
+  );
 
   const writeSession = useCallback((s: Session | null) => {
     sessionRef.current = s;
@@ -470,15 +545,16 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
 
   // Сервер принял действия: убираем их из очереди, отмечаем движения и чеки отправленными,
   // временные id новых блюд, категорий и продуктов меняем на настоящие
-  const afterPush = useCallback((acked: Op[], ids: IdMap) => {
+  const afterPush = useCallback((acked: Op[], ids: IdMap, refused: Set<string>) => {
     const done = new Set(acked.map((o) => o.uid));
     const rest = outboxRef.current.filter((o) => !done.has(o.uid));
     writeOutbox(rest);
 
-    const movesDone = new Set(acked.filter((o) => o.type === 'move').map((o) => o.uid));
+    const movesDone = new Set(acked.filter((o) => o.type === 'move' || o.type === 'count').map((o) => o.uid));
     const orderOf = (o: Op) => (o.type === 'order' || o.type === 'order.cancel' || o.type === 'order.edit' ? [o.order] : []);
     const ordersDone = new Set(acked.flatMap(orderOf));
-    const ordersLeft = new Set(rest.flatMap(orderOf));
+    // чек, который сервер не принял, отправленным не считается
+    const ordersLeft = new Set([...rest, ...acked.filter((o) => refused.has(o.uid))].flatMap(orderOf));
     const rm = remapper(ids);
 
     setMoves((old) => {
@@ -492,7 +568,14 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       const next = old.map((o) => {
         const u = orderUid(o);
         const synced = ordersDone.has(u) && !ordersLeft.has(u) ? true : o.synced;
-        return { ...o, synced, lines: rm.empty ? o.lines : o.lines.map((l) => ({ ...l, id: rm.dish(l.id) })) };
+        if (rm.empty) return { ...o, synced };
+        const prod = <T extends { productId: number }>(x: T) => ({ ...x, productId: rm.product(x.productId) });
+        return {
+          ...o,
+          synced,
+          lines: o.lines.map((l) => ({ ...l, id: rm.dish(l.id), ...(l.recipe ? { recipe: l.recipe.map(prod) } : null) })),
+          ...(o.used ? { used: o.used.map(prod) } : null),
+        };
       });
       save('orders', next);
       return next;
@@ -539,17 +622,21 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
             if (!same()) return;
             setOnline(true);
             const ok = new Set(r.results.map((x) => x.uid));
-            for (const x of r.results) if (!x.ok) console.warn(`Сервер отклонил действие ${x.uid}: ${x.error}`);
             const acked = batch.filter((o) => ok.has(o.uid));
+            const errors = new Map(r.results.filter((x) => !x.ok).map((x) => [x.uid, x.error ?? '']));
+            if (errors.size) {
+              const bad = acked.filter((o) => errors.has(o.uid)).map((op) => ({ op, error: errors.get(op.uid)!, at: Date.now() }));
+              writeRejected([...bad, ...latest.current.rejected].slice(0, 200));
+            }
             if (acked.some(isCatalogOp)) sentCatalog = true;
-            afterPush(acked, r.ids);
+            afterPush(acked, r.ids, new Set(errors.keys()));
             if (r.stopped || !acked.length) break;
           }
           if (outboxRef.current.some(isCatalogOp)) return; // правки ещё не ушли — меню поверх не грузим
           if (pull || sentCatalog || Date.now() - lastPull.current > 5 * 60 * 1000) {
             const c = await fetchCatalog(sessionRef.current?.token ?? s.token);
             if (!same() || outboxRef.current.some(isCatalogOp)) return;
-            applyCatalog(c, false);
+            applyCatalog(c);
             lastPull.current = Date.now();
           }
         } catch (e) {
@@ -573,7 +660,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       syncing.current = p;
       return p;
     },
-    [afterPush, applyCatalog]
+    [afterPush, applyCatalog, writeRejected]
   );
   useEffect(() => {
     syncRef.current = syncNow;
@@ -585,14 +672,87 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     return () => clearInterval(timer);
   }, [hydrated, session]);
 
+  // Поставить на кассу набор данных целиком: точки (при подключении) или демо
+  const putData = useCallback((d: Required<Omit<Kept, 'outbox' | 'rejected'>>) => {
+    latest.current = { ...latest.current, ...d, shift: null };
+    setMenu(d.menu);
+    save('menu', d.menu);
+    setCategories(d.categories);
+    save('cats', d.categories);
+    setProducts(d.products);
+    save('products', d.products);
+    setMoves(d.moves);
+    save('moves', d.moves);
+    setOrders(d.orders);
+    save('orders', d.orders);
+    setHistory(d.history);
+    save('history', d.history);
+    setStockState(d.stock);
+    save('stock', d.stock);
+    setOrderNo(d.orderNo);
+    save('orderNo', d.orderNo);
+    setShift(null);
+    save('shift', null);
+    setLastCash(null);
+    save('lastCash', null);
+    setCart({});
+    setCatalogAt(null);
+  }, []);
+  const putDemo = useCallback(
+    () => putData({ menu: withDemoRecipes(demoMenu), categories: demoCategories, products: demoProducts, moves: [], orders: [], history: [], stock: DEFAULT_STOCK, orderNo: DEMO_ORDER_NO }),
+    [putData]
+  );
+
+  // Отложить данные точки на этом устройстве. full = false — только неотправленную очередь.
+  const keepVenue = useCallback(
+    async (venueId: number, full: boolean) => {
+      const old = await load<Kept | null>(keptKey(venueId), null);
+      const outbox = [...(old?.outbox ?? []), ...outboxRef.current];
+      if (full) {
+        const { menu, categories, products, moves, orders, history, stock, orderNo, rejected } = latest.current;
+        await save(keptKey(venueId), { outbox, rejected, menu, categories, products, moves, orders, history, stock, orderNo } satisfies Kept);
+      } else if (outboxRef.current.length) await save(keptKey(venueId), { ...old, outbox });
+      writeOutbox([]);
+      writeRejected([]);
+    },
+    [writeOutbox, writeRejected]
+  );
+
   // Касса подключается к аккаунту: демо-чеки, смена и движения склада не должны попасть в отчёты владельца
   const link = useCallback(
     async (token: string) => {
       const d = await fetchDevice(token);
+      const prev = sessionRef.current;
+      const same = prev?.venue.id === d.venue.id; // та же точка, просто вошли заново
+      if (!same) {
+        // данные прежней точки откладываем, а не удаляем: в них могут быть неотправленные чеки
+        const venueId = prev?.venue.id ?? (await load<number | null>('dataOf', null));
+        const open = latest.current.shift;
+        if (prev && open) enqueue([{ type: 'shift.close', shift: shiftUid(open.openedAt), at: Date.now(), cashActual: null }]);
+        if (venueId != null) await keepVenue(venueId, !!prev);
+        else for (const m of latest.current.menu) dropPhoto(m.photo); // фото, добавленные в демо
+        const kept = await load<Kept | null>(keptKey(d.venue.id), null);
+        writeOutbox(kept?.outbox ?? []);
+        writeRejected(kept?.rejected ?? []);
+        putData({
+          menu: kept?.menu ?? [],
+          categories: kept?.categories ?? [],
+          products: kept?.products ?? [],
+          moves: kept?.moves ?? [],
+          orders: kept?.orders ?? [],
+          history: kept?.history ?? [],
+          stock: kept?.stock ?? DEFAULT_STOCK,
+          // продолжаем нумерацию точки: у новой — с единицы, после переустановки — с последнего чека
+          orderNo: Math.max(kept?.orderNo ?? 1, (d.lastOrderNo ?? 0) + 1),
+        });
+        save(keptKey(d.venue.id), null);
+        lastPull.current = 0;
+      }
       const list = staffFromDevice(d);
       setCloudStaff(list);
       save('staff', list);
       writeSession({ token, account: d.account, venue: d.venue, refreshedAt: Date.now() });
+      save('dataOf', d.venue.id);
       setDemo(false);
       save('demo', false);
       setAccountIssue(null);
@@ -602,32 +762,11 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       setAdminId(null);
       setCart({});
       save('staffToken', null);
-      // та же точка (вошли заново) — смена, неотправленные чеки и правки меню остаются на месте
-      const prev = await load<number | null>('dataOf', null);
-      save('dataOf', d.venue.id);
-      const same = prev === d.venue.id;
-      if (same) {
-        // неотправленное уходит на сервер, потом подтягиваем свежее меню
-        syncRef.current({ pull: true });
-        return;
-      }
-      // другая точка: очередь старой точки сюда не относится
-      writeOutbox([]);
-      try {
-        applyCatalog(await fetchCatalog(token), true);
-      } catch {
-        // меню подтянется при следующем запуске
-      }
-      setShift(null);
-      save('shift', null);
-      setOrders([]);
-      save('orders', []);
-      setHistory([]);
-      save('history', []);
-      setMoves([]);
-      save('moves', []);
+      // неотправленное уходит на сервер, потом подтягиваем свежее меню; связь плохая — касса не ждёт
+      const synced = syncRef.current({ pull: true });
+      if (!same) await Promise.race([synced, wait(15000)]);
     },
-    [writeSession, applyCatalog, writeOutbox]
+    [writeSession, writeOutbox, writeRejected, keepVenue, putData, enqueue]
   );
 
   const connect = useCallback(
@@ -648,37 +787,67 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     setDeviceState(d);
     save('device', d);
   }, []);
-  const startDemo = useCallback(() => {
+  const startDemo = useCallback(async () => {
+    // на устройстве остались данные отключённой точки (из прошлых версий) — в демо им не место
+    const venueId = await load<number | null>('dataOf', null);
+    if (venueId != null) {
+      await keepVenue(venueId, true);
+      save('dataOf', null);
+      putDemo();
+    }
     setDemo(true);
     save('demo', true);
-  }, []);
-  // Отключить кассу от аккаунта (например, отдать телефон другой точке)
-  const disconnect = useCallback(() => {
-    writeSession(null);
-    setDeviceState(null);
-    save('device', null);
-    setCloudStaff([]);
-    save('staff', null);
-    setDemo(false);
-    save('demo', false);
-    setUserId(null);
-    save('user', null);
-    setAdminId(null);
-    setShift(null);
-    save('shift', null);
-    setCart({});
-    save('staffToken', null);
-    setAccountIssue(null);
-  }, [writeSession]);
+  }, [keepVenue, putDemo]);
+  // Отключить кассу от аккаунта (например, отдать телефон другой точке).
+  // Смена закрывается и на сервере, последние чеки отправляются, а что не успело уйти — ждёт этой же точки.
+  const disconnect = useCallback(async () => {
+    const s = sessionRef.current;
+    if (!s) return;
+    setDisconnecting(true);
+    try {
+      const open = latest.current.shift;
+      if (open) enqueue([{ type: 'shift.close', shift: shiftUid(open.openedAt), at: Date.now(), cashActual: null }]);
+      if (outboxRef.current.length) await Promise.race([syncRef.current(), wait(8000)]);
+      await wait(50); // последние ответы сервера успевают попасть в данные
+      writeSession(null);
+      await keepVenue(s.venue.id, true);
+      save('dataOf', null);
+      putDemo();
+      setDeviceState(null);
+      save('device', null);
+      setCloudStaff([]);
+      save('staff', null);
+      setDemo(false);
+      save('demo', false);
+      setUserId(null);
+      save('user', null);
+      setAdminId(null);
+      save('staffToken', null);
+      setAccountIssue(null);
+    } finally {
+      setDisconnecting(false);
+    }
+  }, [writeSession, enqueue, keepVenue, putDemo]);
+
+  const renameVenue = useCallback(
+    async (venue: string) => {
+      const s = sessionRef.current;
+      if (!s) return;
+      const r = await api<{ venue: ApiVenue }>('/auth/venue', { method: 'PUT', token: s.token, body: { name: venue } });
+      const cur = sessionRef.current;
+      if (cur?.venue.id === r.venue.id) writeSession({ ...cur, venue: { ...cur.venue, ...r.venue } });
+    },
+    [writeSession]
+  );
 
   const user = useMemo(() => staffList.find((s) => s.id === userId) ?? null, [staffList, userId]);
   const login = useCallback(
     async (staffId: number, pin: string) => {
       const s = staffList.find((x) => x.id === staffId);
       if (!s) return false;
-      const r = await checkPin(s, pin, sessionRef.current);
+      const r = await checkPin(pin, { staffId: s.id }, [s], sessionRef.current);
       if (r.serverSaysNo) refreshAccount(); // PIN могли поменять в веб-версии — обновим список
-      if (!r.ok) return false;
+      if (!r.staff) return false;
       setUserId(s.id);
       save('user', s.id);
       // токен сотрудника пригодится для отправки его чеков на сервер
@@ -702,24 +871,23 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   // PIN админа: с интернетом проверяет сервер (быстро), без интернета — само устройство
   const adminLogin = useCallback(
     async (pin: string) => {
-      const ses = sessionRef.current;
-      const serverId = ses ? await whoseServerPin(pin, ses) : undefined;
-      if (serverId !== undefined) {
-        const s = staffList.find((x) => x.id === serverId && isAdmin(x)) ?? null;
-        if (s) setAdminId(s.id);
-        return s;
-      }
-      for (const s of staffList.filter(isAdmin)) {
-        if (await pinMatchesLocal(s, pin)) {
-          setAdminId(s.id);
-          return s;
-        }
-      }
-      return null;
+      const r = await checkPin(pin, { admin: true }, staffList.filter(isAdmin), sessionRef.current);
+      if (r.serverSaysNo) refreshAccount();
+      if (r.staff) setAdminId(r.staff.id);
+      return r.staff;
     },
-    [staffList]
+    [staffList, refreshAccount]
   );
   const adminLogout = useCallback(() => setAdminId(null), []);
+  // Права админа не остаются на кассе, если приложение надолго свернули (фото с камеры — это быстро)
+  useEffect(() => {
+    let left = 0;
+    const sub = AppState.addEventListener('change', (st) => {
+      if (st === 'background') left = Date.now();
+      else if (st === 'active' && left && Date.now() - left > 5 * 60 * 1000) setAdminId(null);
+    });
+    return () => sub.remove();
+  }, []);
 
   const openShift = useCallback(
     (cashStart: number) => {
@@ -743,47 +911,74 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     (lines: OrderLine[]) => {
       const need = new Map<number, number>();
       for (const l of lines) {
-        const item = menu.find((m) => m.id === l.id);
-        for (const r of item?.recipe ?? []) need.set(r.productId, (need.get(r.productId) ?? 0) + r.amount * l.qty);
+        const recipe = l.recipe ?? menu.find((m) => m.id === l.id)?.recipe;
+        for (const r of recipe ?? []) need.set(r.productId, (need.get(r.productId) ?? 0) + r.amount * l.qty);
       }
       return need;
     },
     [menu]
   );
 
-  // Изменить остатки, записать движения и предупредить, если продукт дошёл до минимума
-  const applyDeltas = useCallback(
-    (deltas: Map<number, number>, kind: StockMove['kind'], extra?: { orderNo?: number; note?: string }) => {
-      if (deltas.size === 0) return;
-      const at = Date.now();
-      const by = userId ?? 0;
-      const newMoves: StockMove[] = [];
-      const crossed: Product[] = [];
+  // Что станет с остатками: меньше нуля на складе быть не может, поэтому списаться может меньше, чем просили.
+  // done — на сколько остаток изменится на самом деле.
+  const planDeltas = useCallback(
+    (deltas: Map<number, number>) => {
+      const done = new Map<number, number>();
       const next = products.map((p) => {
         const d = deltas.get(p.id);
         if (!d) return p;
-        const qty = Math.max(0, round3(p.qty + d)); // меньше нуля на складе быть не может
+        const qty = Math.max(0, round3(p.qty + d));
         const delta = round3(qty - p.qty);
-        if (delta !== 0) newMoves.push({ at, productId: p.id, delta, kind, by, ...extra, ...(sessionRef.current ? { uid: newUid() } : null) });
-        const np = { ...p, qty };
-        if (p.qty > p.min && qty <= p.min) crossed.push(np);
-        return np;
+        if (delta === 0) return p;
+        done.set(p.id, delta);
+        return { ...p, qty };
       });
-      writeProducts(next);
-      setMoves((old) => {
-        const all = [...newMoves, ...old].slice(0, 2000);
-        save('moves', all);
-        return all;
+      return { next, done };
+    },
+    [products]
+  );
+
+  // Записать остатки и движения и предупредить, если продукт дошёл до минимума.
+  // counted — пересчёт: на сервер уходит не разница, а сколько насчитали.
+  const commitDeltas = useCallback(
+    ({ next, done }: { next: Product[]; done: Map<number, number> }, kind: StockMove['kind'], extra?: { orderNo?: number; note?: string }, counted?: Map<number, number>) => {
+      const at = Date.now();
+      const by = userId ?? 0;
+      const cloud = !!sessionRef.current;
+      const newMoves: StockMove[] = [];
+      const ops: NewOp[] = [];
+      for (const [productId, delta] of done) {
+        const actual = counted?.get(productId);
+        const uid = cloud ? newUid() : undefined;
+        newMoves.push({ at, productId, delta, kind, by, ...extra, ...(uid ? { uid } : null), ...(actual != null ? { actual } : null) });
+        if (actual == null) ops.push({ type: 'move', uid, productId, delta, kind, at, by, ...(extra?.note ? { note: extra.note } : null) });
+        else ops.push({ type: 'count', uid, productId, actual, at, by });
+      }
+      // «совпадает» тоже отправляем: сервер запомнит, что продукт пересчитан
+      if (counted) for (const [productId, actual] of counted) if (!done.has(productId)) ops.push({ type: 'count', productId, actual, at, by });
+      if (newMoves.length) {
+        writeProducts(next);
+        setMoves((old) => {
+          const all = [...newMoves, ...old].filter((m, i) => i < 2000 || (m.uid && !m.synced));
+          save('moves', all);
+          return all;
+        });
+      }
+      enqueue(ops);
+      const crossed = next.filter((p) => {
+        const was = products.find((x) => x.id === p.id);
+        return was && was.qty > was.min && p.qty <= p.min;
       });
-      enqueue(
-        newMoves.map((m) => ({ type: 'move' as const, uid: m.uid, productId: m.productId, delta: m.delta, kind: m.kind, at: m.at, by: m.by, ...(m.note ? { note: m.note } : null) }))
-      );
       if (crossed.length && stock.notify) {
         const names = crossed.map((p) => p.name[lang] || p.name.ru).join(', ');
         notifyNow(strings[lang]['st.notifyTitle'], strings[lang]['st.notifyBody'].replace('{names}', names));
       }
     },
     [products, userId, writeProducts, stock.notify, lang, enqueue]
+  );
+  const applyDeltas = useCallback(
+    (deltas: Map<number, number>, kind: StockMove['kind'], extra?: { orderNo?: number; note?: string }) => commitDeltas(planDeltas(deltas), kind, extra),
+    [planDeltas, commitDeltas]
   );
 
   const saveProduct = useCallback(
@@ -823,14 +1018,17 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   const applyCount = useCallback(
     (actual: Record<number, number>) => {
       const deltas = new Map<number, number>();
+      const counted = new Map<number, number>();
       for (const p of products) {
         const a = actual[p.id];
-        if (a != null && round3(a - p.qty) !== 0) deltas.set(p.id, a - p.qty);
+        if (a == null) continue;
+        counted.set(p.id, round3(Math.max(0, a)));
+        deltas.set(p.id, a - p.qty);
       }
-      applyDeltas(deltas, 'count');
+      commitDeltas(planDeltas(deltas), 'count', undefined, counted);
       setStock({ lastCount: Date.now() });
     },
-    [products, applyDeltas, setStock]
+    [products, planDeltas, commitDeltas, setStock]
   );
 
   // Напоминание о следующем пересчёте
@@ -875,6 +1073,8 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       save('shifts', [closed, ...prev].slice(0, 200));
       setShift(null);
       save('shift', null);
+      setLastCash(cashActual);
+      save('lastCash', cashActual);
       setAdminId(null);
       setCart({});
       enqueue([{ type: 'shift.close', shift: shiftUid(shift.openedAt), at: closed.closedAt, cashActual }]);
@@ -897,7 +1097,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
 
   // Строки чека для сервера: stock — списывался ли склад (по этому флагу отмена в веб-кассе вернёт продукты)
   const saleLines = useCallback(
-    (lines: OrderLine[]) => lines.map((l) => ({ id: l.id, qty: l.qty, price: l.price, ...(l.name ? { name: l.name } : null), stock: !!menu.find((m) => m.id === l.id)?.recipe?.length })),
+    (lines: OrderLine[]) => lines.map((l) => ({ id: l.id, qty: l.qty, price: l.price, ...(l.name ? { name: l.name } : null), stock: !!(l.recipe ?? menu.find((m) => m.id === l.id)?.recipe)?.length })),
     [menu]
   );
 
@@ -909,8 +1109,8 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       writeOrders(orders.map((x) => (x.no === no ? { ...x, deleted: { by: admin.id, at }, synced: false } : x)));
       writeHistory({ at, by: admin.id, cashier: o.staffId, orderNo: no, action: 'delete', before: { lines: o.lines, total: o.total, parts: o.parts } });
       enqueue([{ type: 'order.cancel', order: orderUid(o), by: admin.id, at }]);
-      // продукты удалённого чека возвращаются на склад
-      applyDeltas(consumption(o.lines), 'void', { orderNo: no });
+      // на склад возвращается ровно то, что чек списал (в старых чеках этого нет — считаем по техкартам)
+      applyDeltas(o.used ? mapOf(o.used) : consumption(o.lines), 'void', { orderNo: no });
     },
     [orders, admin, writeOrders, writeHistory, consumption, applyDeltas, enqueue]
   );
@@ -922,6 +1122,19 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       const at = Date.now();
       const total = lines.reduce((s, l) => s + l.qty * l.price, 0);
       const cash = parts.find((p) => p.method === 'cash')?.amount ?? 0;
+      // Продукты: стало меньше блюд — возвращаем, но не больше, чем чек списал; стало больше — списываем
+      const was = consumption(o.lines);
+      const now = consumption(lines);
+      const used = o.used ? mapOf(o.used) : new Map(was);
+      const diff = new Map<number, number>();
+      for (const id of new Set([...was.keys(), ...now.keys()])) {
+        const a = was.get(id) ?? 0;
+        const b = now.get(id) ?? 0;
+        const d = b < a ? Math.max(0, (used.get(id) ?? 0) - b) : a - b;
+        if (Math.abs(d) > 1e-9) diff.set(id, d);
+      }
+      const plan = planDeltas(diff);
+      for (const [id, d] of plan.done) used.set(id, round3((used.get(id) ?? 0) - d));
       const next: Order = {
         ...o,
         lines,
@@ -931,6 +1144,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         cashReceived: cash > 0 ? Math.max(o.cashReceived, cash) : 0,
         change: cash > 0 ? Math.max(o.cashReceived, cash) - cash : 0,
         edited: { by: admin.id, at },
+        used: listOf(used),
         synced: false,
       };
       writeOrders(orders.map((x) => (x.no === no ? next : x)));
@@ -943,18 +1157,10 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         before: { lines: o.lines, total: o.total, parts: o.parts },
         after: { lines, total, parts },
       });
-      enqueue([{ type: 'order.edit', order: orderUid(o), by: admin.id, at, lines: saleLines(lines), total, parts, cashReceived: next.cashReceived }]);
-      // разница по продуктам: было меньше блюд — вернуть, стало больше — списать
-      const was = consumption(o.lines);
-      const now = consumption(lines);
-      const diff = new Map<number, number>();
-      for (const id of new Set([...was.keys(), ...now.keys()])) {
-        const d = (was.get(id) ?? 0) - (now.get(id) ?? 0);
-        if (Math.abs(d) > 1e-9) diff.set(id, d);
-      }
-      applyDeltas(diff, 'void', { orderNo: no });
+      enqueue([{ type: 'order.edit', order: orderUid(o), by: admin.id, at, lines: saleLines(lines), total, parts, cashReceived: next.cashReceived, used: next.used! }]);
+      commitDeltas(plan, 'void', { orderNo: no });
     },
-    [orders, admin, writeOrders, writeHistory, consumption, applyDeltas, enqueue, saleLines]
+    [orders, admin, writeOrders, writeHistory, consumption, planDeltas, commitDeltas, enqueue, saleLines]
   );
 
   const add = useCallback((id: number) => setCart((c) => ({ ...c, [id]: Math.min((c[id] ?? 0) + 1, 99) })), []);
@@ -989,7 +1195,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         createdAt: Date.now(),
         staffId: userId ?? 0,
         type: orderType,
-        lines: cartLines.map(({ id, qty, price, item }) => ({ id, qty, price, name: item.name })),
+        lines: cartLines.map(({ id, qty, price, item }) => ({ id, qty, price, name: item.name, ...(item.recipe?.length ? { recipe: item.recipe } : null) })),
         total: cartTotal,
         parts,
         cashReceived,
@@ -997,6 +1203,9 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         synced: false,
         shiftAt: shift?.openedAt,
       };
+      // списываем продукты по техкартам
+      const plan = planDeltas(new Map([...consumption(order.lines)].map(([id, a]) => [id, -a] as [number, number])));
+      order.used = listOf(new Map([...plan.done].map(([id, d]) => [id, -d] as [number, number])));
       enqueue([
         {
           type: 'order',
@@ -1010,12 +1219,12 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
           total: order.total,
           parts,
           cashReceived,
+          orderType: order.type,
+          used: order.used,
         },
       ]);
-      // списываем продукты по техкартам
-      const use = new Map([...consumption(order.lines)].map(([id, a]) => [id, -a] as [number, number]));
-      applyDeltas(use, 'sale', { orderNo: order.no });
-      const nextOrders = [order, ...orders].slice(0, 500);
+      commitDeltas(plan, 'sale', { orderNo: order.no });
+      const nextOrders = keepOrders([order, ...orders], shift?.openedAt);
       setOrders(nextOrders);
       save('orders', nextOrders);
       setOrderNo(orderNo + 1);
@@ -1024,7 +1233,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       setOrderType('takeaway');
       return order;
     },
-    [orderNo, userId, orderType, cartLines, cartTotal, orders, shift, consumption, applyDeltas, enqueue, saleLines]
+    [orderNo, userId, orderType, cartLines, cartTotal, orders, shift, consumption, planDeltas, commitDeltas, enqueue, saleLines]
   );
 
   const value: Ctx = {
@@ -1063,16 +1272,24 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     pending,
     netLabel: t(online === false ? 'offline' : 'online') + (pending ? ` · ↑${pending}` : ''),
     venueName,
+    receiptText,
     staff: staffList,
     connect,
     register,
     startDemo,
     disconnect,
+    disconnecting,
+    renameVenue,
+    catalogAt,
+    rejected,
+    retryRejected,
+    dismissRejected,
     refreshAccount,
     user,
     login,
     logout,
     shift,
+    lastCash,
     openShift,
     summary,
     closeShift,

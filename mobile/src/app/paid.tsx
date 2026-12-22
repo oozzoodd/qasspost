@@ -20,7 +20,10 @@ import { useApp, type PayMethod } from '@/state/app';
 import { Txt } from '@/ui/Txt';
 import { Button } from '@/ui/Button';
 import { Icon } from '@/ui/Icon';
+import { PressableScale } from '@/ui/PressableScale';
 import { haptic } from '@/lib/haptics';
+import { takeAutoPrint } from '@/lib/printer';
+import { usePrintOrder } from '@/lib/usePrintOrder';
 
 const AnimatedPath = Animated.createAnimatedComponent(Path);
 const CHECK_LEN = 26;
@@ -63,33 +66,6 @@ function SuccessBadge() {
   );
 }
 
-// Сумма сдачи плавно «набегает» от нуля
-function useCountUp(target: number, ms = 700, delay = 350) {
-  const reduce = useReducedMotion();
-  const [v, setV] = useState(0);
-  useEffect(() => {
-    if (reduce || target === 0) return;
-    let raf = 0;
-    let start = 0;
-    const timer = setTimeout(() => {
-      const step = (ts: number) => {
-        if (!start) start = ts;
-        const p = Math.min(1, (ts - start) / ms);
-        const eased = 1 - Math.pow(1 - p, 3);
-        setV(Math.round((target * eased) / 100) * 100);
-        if (p < 1) raf = requestAnimationFrame(step);
-        else setV(target);
-      };
-      raf = requestAnimationFrame(step);
-    }, delay);
-    return () => {
-      clearTimeout(timer);
-      cancelAnimationFrame(raf);
-    };
-  }, [target, ms, delay, reduce]);
-  return reduce || target === 0 ? target : v;
-}
-
 function Zigzag({ width, color }: { width: number; color: string }) {
   let d = `M0 0H${width}`;
   for (let x = width; x > 0; x -= 14) d += `L${x - 7} 12L${Math.max(0, x - 14)} 0`;
@@ -101,16 +77,26 @@ function Zigzag({ width, color }: { width: number; color: string }) {
 }
 
 export default function PaidScreen() {
-  const { t, lastOrder, name, lineName, staff, venueName } = useApp();
-  const { width } = useWindowDimensions();
+  const { t, lastOrder, name, lineName, staff, venueName, mode } = useApp();
+  const { width, height } = useWindowDimensions();
   const wide = width >= 900;
+  const low = height < 780; // невысокий экран: меньше пустого места сверху
+  const stack = width < 430; // на телефоне кнопки друг под другом, иначе узбекские подписи не помещаются
   const order = lastOrder;
-  const change = useCountUp(order?.change ?? 0);
   const [rw, setRw] = useState(0);
 
   useEffect(() => {
     haptic.success();
   }, []);
+
+  // Принтер выбран и включена печать после оплаты — чек выходит сам
+  const { print, state: printing, error: printError } = usePrintOrder();
+  useEffect(() => {
+    if (!order) return;
+    takeAutoPrint(order.createdAt).then((yes) => {
+      if (yes) print(order);
+    });
+  }, [order, print]);
 
   if (!order) return null;
 
@@ -124,7 +110,7 @@ export default function PaidScreen() {
 
   return (
     <SafeAreaView style={{ flex: 1, backgroundColor: colors.bg }}>
-      <ScrollView contentContainerStyle={{ flexGrow: 1, alignItems: 'center', padding: 20, paddingTop: 28, width: '100%', maxWidth: wide ? 520 : undefined, alignSelf: 'center' }}>
+      <ScrollView contentContainerStyle={{ flexGrow: 1, alignItems: 'center', padding: 20, paddingTop: low ? 4 : 28, paddingBottom: 12, width: '100%', maxWidth: wide ? 520 : undefined, alignSelf: 'center' }}>
         <SuccessBadge />
         <Animated.View entering={motion.enter(120)} style={{ alignItems: 'center' }}>
           <Txt v="display" size={28} accessibilityRole="header">
@@ -145,7 +131,7 @@ export default function PaidScreen() {
             </Txt>
             <View style={{ flexDirection: 'row', alignItems: 'baseline', gap: 6 }}>
               <Txt v="display" size={32}>
-                {money(change)}
+                {money(order.change)}
               </Txt>
               <Txt v="semibold" size={14} color={colors.muted}>
                 {t('sum')}
@@ -211,16 +197,36 @@ export default function PaidScreen() {
         <Animated.View entering={motion.fade(300)} style={{ flexDirection: 'row', alignItems: 'center', gap: 8, marginTop: 14, paddingHorizontal: 8 }}>
           <Icon name="check" size={16} color={colors.greenInk} stroke={2.6} />
           <Txt size={12} color={colors.muted} style={{ flexShrink: 1 }}>
-            {t('paid.saved')}
+            {t(mode === 'demo' ? 'paid.demo' : 'paid.saved')}
           </Txt>
         </Animated.View>
-
-        <Animated.View entering={motion.enter(300)} style={{ marginTop: 'auto', paddingTop: 20, width: '100%', flexDirection: width < 360 ? 'column' : 'row', gap: 10 }}>
-          {/* На узком телефоне кнопки друг под другом, иначе узбекские подписи не помещаются */}
-          <Button kind="secondary" icon="printer" title={t('paid.print')} size={15} style={width < 360 ? undefined : { flex: 1 }} onPress={() => {}} />
-          <Button icon="plus" title={t('paid.new')} size={15} style={width < 360 ? undefined : { flex: 1 }} onPress={() => router.replace('/pos')} />
-        </Animated.View>
       </ScrollView>
+
+      {/* Кнопки всегда на виду: длинный чек прокручивается над ними */}
+      <View style={{ width: '100%', maxWidth: wide ? 520 : undefined, alignSelf: 'center', paddingHorizontal: 20, paddingTop: 10, paddingBottom: 14 }}>
+        {printError ? (
+          <PressableScale onPress={() => router.push('/printer')} accessibilityRole="button" style={{ marginBottom: 10, width: '100%', borderRadius: 14, backgroundColor: colors.goldSoft, padding: 12, flexDirection: 'row', alignItems: 'center', gap: 10 }}>
+            <Icon name="alert" size={18} color={colors.goldInk} />
+            <Txt v="semibold" size={13} color={colors.goldInk} style={{ flex: 1 }}>
+              {t(printError)}
+            </Txt>
+            <Icon name="chevron" size={14} color={colors.goldInk} stroke={2.4} />
+          </PressableScale>
+        ) : null}
+
+        <Animated.View entering={motion.enter(300)} style={{ width: '100%', flexDirection: stack ? 'column' : 'row', gap: 10 }}>
+          <Button
+            kind="secondary"
+            icon={printing === 'done' ? 'check' : 'printer'}
+            title={printing === 'busy' ? t('prn.printing') : printing === 'done' ? t('prn.again') : t('paid.print')}
+            size={15}
+            style={stack ? undefined : { flex: 1 }}
+            disabled={printing === 'busy'}
+            onPress={() => print(order, printing === 'done')}
+          />
+          <Button icon="plus" title={t('paid.new')} size={15} style={stack ? undefined : { flex: 1 }} onPress={() => router.dismissTo('/pos')} />
+        </Animated.View>
+      </View>
     </SafeAreaView>
   );
 }

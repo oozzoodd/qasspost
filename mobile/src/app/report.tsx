@@ -3,7 +3,7 @@
 // На телефоне владельца это главный экран; на кассе владелец открывает его из своего меню.
 import React, { useCallback, useEffect, useState } from 'react';
 import { View, ScrollView, RefreshControl, useWindowDimensions } from 'react-native';
-import { router } from 'expo-router';
+import { router, useLocalSearchParams } from 'expo-router';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import Animated from 'react-native-reanimated';
 import { colors, money, shadow } from '@/theme/tokens';
@@ -16,6 +16,7 @@ import { cachedReport, fetchReport, PERIODS, rangeOf, stockQty, type Cached, typ
 import { issueOf } from '@/state/account';
 import { registerOwnerPush, unregisterOwnerPush } from '@/lib/push';
 import { Txt } from '@/ui/Txt';
+import { resetTo } from '@/lib/nav';
 import { Icon, type IconName } from '@/ui/Icon';
 import { Money } from '@/ui/Money';
 import { Button } from '@/ui/Button';
@@ -23,6 +24,7 @@ import { Segmented } from '@/ui/Segmented';
 import { Sheet } from '@/ui/Sheet';
 import { PressableScale } from '@/ui/PressableScale';
 import { NetPill } from '@/ui/parts';
+import { VenueNameSheet } from '@/ui/VenueNameSheet';
 
 const pad = (n: number) => String(n).padStart(2, '0');
 const hm = (ms: number) => {
@@ -39,17 +41,21 @@ const METHODS = ['cash', 'card', 'click', 'payme'] as const;
 type Problem = 'offline' | 'error' | 'auth' | null;
 
 export default function ReportScreen() {
-  const { t, lang, setLang, theme, setTheme, session, device, venueName, setDevice, disconnect, online } = useApp();
+  const { t, lang, setLang, theme, setTheme, session, device, venueName, setDevice, disconnect, online, logout } = useApp();
+  // ?panel=1 — панель владельца на кассе (вошёл по PIN владельца, смена не открыта)
+  const { panel: panelParam } = useLocalSearchParams<{ panel?: string }>();
+  const panel = panelParam === '1' && device !== 'owner';
   const { width } = useWindowDimensions();
   const wide = width >= 900;
   const compact = width < 360;
-  const home = device === 'owner'; // телефон владельца: отчёт — главный экран
+  const home = device === 'owner' || panel; // телефон владельца или панель владельца: отчёт — главный экран
   const [period, setPeriod] = useState<Period>('today');
   // отчёт, загрузка и ошибка — свои у каждого периода, переключение ничего не сбрасывает
   const [reports, setReports] = useState<Partial<Record<Period, Cached>>>({});
   const [refreshing, setRefreshing] = useState(false); // потянули вниз — обновить
   const [problems, setProblems] = useState<Partial<Record<Period, Problem>>>({});
   const [menuOpen, setMenuOpen] = useState(false);
+  const [rename, setRename] = useState(false); // окно «Название заведения»
   const report = reports[period] ?? null;
   const problem = problems[period] ?? null;
 
@@ -67,20 +73,21 @@ export default function ReportScreen() {
     );
   }, []);
   const token = session?.token;
-  const load = useCallback((p: Period) => (token ? settle(p, fetchReport(token, p)) : Promise.resolve()), [token, settle]);
+  const venueId = session?.venue.id ?? 0;
+  const load = useCallback((p: Period) => (token ? settle(p, fetchReport(token, venueId, p)) : Promise.resolve()), [token, venueId, settle]);
 
   // Сначала показываем сохранённый отчёт, потом обновляем с сервера
   useEffect(() => {
     if (!token) return;
     let alive = true;
-    cachedReport(period).then((c) => {
+    cachedReport(venueId, period).then((c) => {
       if (alive && c) setReports((x) => (x[period] ? x : { ...x, [period]: c }));
     });
-    settle(period, fetchReport(token, period));
+    settle(period, fetchReport(token, venueId, period));
     return () => {
       alive = false;
     };
-  }, [period, token, settle]);
+  }, [period, token, venueId, settle]);
 
   // Сегодняшний отчёт обновляется сам раз в минуту
   useEffect(() => {
@@ -95,8 +102,8 @@ export default function ReportScreen() {
 
   // Телефон владельца получает уведомления: закрыта смена, удалён чек, продукт на минимуме
   useEffect(() => {
-    if (home && token) registerOwnerPush(token, lang);
-  }, [home, token, lang]);
+    if (device === 'owner' && token) registerOwnerPush(token, lang);
+  }, [device, token, lang]);
   if (!session) return null;
 
   const data = report?.data;
@@ -168,6 +175,27 @@ export default function ReportScreen() {
           </View>
         ))}
       </View>
+      {/* с собой и в зале — если касса это отмечала (в чеках веб-кассы этого нет) */}
+      {data.byType && data.byType.takeaway.count + data.byType.inside.count > 0 ? (
+        <View style={{ marginTop: 10, paddingTop: 12, borderTopWidth: 1, borderTopColor: colors.divider }}>
+          <Title>{t('rep.byType')}</Title>
+          <View style={{ marginTop: 4 }}>
+            {(['takeaway', 'inside'] as const).map((k) => (
+              <View key={k} style={{ flexDirection: 'row', alignItems: 'center', gap: 10, height: 32 }}>
+                <Txt v="semibold" size={14} style={{ flex: 1 }} numberOfLines={1}>
+                  {t(`pos.${k}`)}
+                </Txt>
+                <Txt size={13} color={colors.muted}>
+                  {t('rep.ordersN', { n: data.byType![k].count })}
+                </Txt>
+                <Txt v="heavy" size={14} color={data.byType![k].count ? colors.ink : colors.muted} style={{ minWidth: 86, textAlign: 'right' }}>
+                  {money(data.byType![k].revenue)}
+                </Txt>
+              </View>
+            ))}
+          </View>
+        </View>
+      ) : null}
     </Animated.View>
   ) : null;
 
@@ -407,7 +435,36 @@ export default function ReportScreen() {
       </Notice>
     ) : null;
 
-  const menuItems: { icon: IconName; label: string; onPress: () => void; danger?: boolean }[] = [
+  // Панель владельца на кассе: перейти к меню, складу, настройкам, открыть кассу или выйти
+  const panelItems: { icon: IconName; label: string; onPress: () => void; danger?: boolean }[] = [
+    { icon: 'unlock', label: t('rep.openPos'), onPress: () => go('/shift-open') },
+    { icon: 'menu', label: t('menu.menu'), onPress: () => go('/menu') },
+    { icon: 'box', label: t('menu.stock'), onPress: () => go('/stock') },
+    { icon: 'settings', label: t('set.title'), onPress: () => go('/settings') },
+    {
+      icon: 'logout',
+      label: t('rep.logout'),
+      danger: true,
+      onPress: () => {
+        setMenuOpen(false);
+        logout();
+        router.replace('/');
+      },
+    },
+  ];
+  function go(path: '/shift-open' | '/menu' | '/stock' | '/settings') {
+    setMenuOpen(false);
+    router.push(path);
+  }
+  const phoneItems: { icon: IconName; label: string; onPress: () => void; danger?: boolean }[] = [
+    {
+      icon: 'edit',
+      label: t('venue.name'),
+      onPress: () => {
+        setMenuOpen(false);
+        setRename(true);
+      },
+    },
     { icon: 'globe', label: t('rep.langSwitch'), onPress: () => setLang(lang === 'uz' ? 'ru' : 'uz') },
     { icon: 'settings', label: theme === 'dark' ? t('rep.themeLight') : t('rep.theme'), onPress: () => setTheme(theme === 'dark' ? 'light' : 'dark') },
     {
@@ -428,12 +485,12 @@ export default function ReportScreen() {
         setMenuOpen(false);
         confirmAsk(t('rep.disconnectAsk'), t('rep.disconnect'), t('acc.cancel'), () => {
           if (token) unregisterOwnerPush(token);
-          disconnect();
-          router.replace('/');
+          disconnect().then(() => resetTo('/'));
         });
       },
     },
   ];
+  const menuItems = panel ? panelItems : phoneItems;
 
   return (
     <SafeAreaView style={{ flex: 1, backgroundColor: colors.bg }}>
@@ -501,7 +558,7 @@ export default function ReportScreen() {
         )}
       </ScrollView>
 
-      <Sheet open={menuOpen} onClose={() => setMenuOpen(false)} title={t('rep.settings')} closeLabel={t('acc.cancel')}>
+      <Sheet open={menuOpen} onClose={() => setMenuOpen(false)} title={panel ? t('start.owner') : t('rep.settings')} closeLabel={t('acc.cancel')}>
         {() => (
           <View style={{ gap: 8, paddingBottom: 8 }}>
             {menuItems.map((m) => (
@@ -521,6 +578,7 @@ export default function ReportScreen() {
           </View>
         )}
       </Sheet>
+      <VenueNameSheet open={rename} onClose={() => setRename(false)} />
     </SafeAreaView>
   );
 }

@@ -25,6 +25,7 @@ import { Txt } from "@/ui/Txt";
 import { Icon, type IconName } from "@/ui/Icon";
 import { Money } from "@/ui/Money";
 import { PressableScale } from "@/ui/PressableScale";
+import { Button } from "@/ui/Button";
 
 const pad = (n: number) => String(n).padStart(2, "0");
 const hm = (ms: number) => {
@@ -45,10 +46,12 @@ export default function ShiftViewScreen() {
   const wide = width >= 900;
   const compact = width < 360;
   const token = session?.token;
+  const venueId = session?.venue.id ?? 0;
   const [data, setData] = useState<ShiftDetail | null>(null);
   const [problem, setProblem] = useState<"offline" | "error" | null>(null);
   const [refreshing, setRefreshing] = useState(false);
   const [open, setOpen] = useState<number | null>(null); // раскрытый чек
+  const [limit, setLimit] = useState(40); // длинную смену показываем частями, чтобы страница открывалась сразу
   const [now, setNow] = useState(() => Date.now()); // для длительности идущей смены
   useEffect(() => {
     const t = setInterval(() => setNow(Date.now()), 60 * 1000);
@@ -56,7 +59,7 @@ export default function ShiftViewScreen() {
   }, []);
 
   const load = (tk: string) =>
-    fetchShift(tk, id).then(
+    fetchShift(tk, venueId, id).then(
       (d) => {
         setData(d);
         setProblem(null);
@@ -68,10 +71,10 @@ export default function ShiftViewScreen() {
   useEffect(() => {
     if (!token || !Number.isInteger(id)) return;
     let alive = true;
-    cachedShift(id).then((c) => {
+    cachedShift(venueId, id).then((c) => {
       if (alive && c) setData((d) => d ?? c);
     });
-    fetchShift(token, id).then(
+    fetchShift(token, venueId, id).then(
       (d) => {
         if (!alive) return;
         setData(d);
@@ -84,7 +87,7 @@ export default function ShiftViewScreen() {
     return () => {
       alive = false;
     };
-  }, [token, id]);
+  }, [token, venueId, id]);
 
   const card = [
     {
@@ -508,7 +511,7 @@ export default function ShiftViewScreen() {
           {t("sh.noReceipts")}
         </Txt>
       ) : (
-        data.orders.map((o, i) => {
+        data.orders.slice(0, limit).map((o, i) => {
           const isOpen = open === o.id;
           const del = !!o.cancelled;
           const edited = o.changes.some((c) => c.action === "edit");
@@ -650,6 +653,11 @@ export default function ShiftViewScreen() {
                       {o.staffName}
                     </Txt>
                   ) : null}
+                  {o.type ? (
+                    <Txt size={12} color={colors.muted}>
+                      {t(`pos.${o.type}`)}
+                    </Txt>
+                  ) : null}
                   {o.changes.length ? (
                     <View style={{ marginTop: 4, gap: 4 }}>
                       <Txt v="heavy" size={12} color={colors.muted}>
@@ -679,6 +687,16 @@ export default function ShiftViewScreen() {
           );
         })
       )}
+      {data.orders.length > limit ? (
+        <Button
+          kind="secondary"
+          title={t("sh.more", { n: Math.min(40, data.orders.length - limit) })}
+          height={46}
+          size={14}
+          style={{ marginTop: 8 }}
+          onPress={() => setLimit((n) => n + 40)}
+        />
+      ) : null}
     </Animated.View>
   );
 

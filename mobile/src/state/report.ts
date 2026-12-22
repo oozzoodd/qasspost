@@ -20,6 +20,7 @@ export type Report = {
   avg: number;
   cancelled: { count: number; amount: number };
   byMethod: Record<'cash' | 'card' | 'click' | 'payme', number>;
+  byType?: Record<'takeaway' | 'inside', { revenue: number; count: number }>;
   byDay: { date: string; revenue: number; count: number }[];
   byStaff: { staffId: number | null; name: string | null; revenue: number; count: number }[];
   top: { name: string; nameUz: string; qty: number; revenue: number }[];
@@ -62,15 +63,24 @@ export function rangeOf(p: Period, now = new Date()) {
   return { from: today.getTime(), to: tomorrow.getTime() };
 }
 
-export async function fetchReport(token: string, p: Period): Promise<Cached> {
+// Сохранённые отчёты — свои у каждой точки: после смены аккаунта чужие цифры не покажутся
+const reportKey = (venueId: number, p: Period) => `report:${venueId}:${p}`;
+const shiftKey = (venueId: number, id: number) => `shift:${venueId}:${id}`;
+const KEEP_SHIFTS = 30; // сколько просмотренных смен хранить на устройстве
+
+export async function fetchReport(token: string, venueId: number, p: Period): Promise<Cached> {
   const { from, to } = rangeOf(p);
   const data = await api<Report>(`/owner/report?from=${from}&to=${to}`, { token, timeout: 15000 });
   const cached = { at: Date.now(), data };
-  save(`report:${p}`, cached);
+  save(reportKey(venueId, p), cached);
   return cached;
 }
 
-export const cachedReport = (p: Period) => load<Cached | null>(`report:${p}`, null);
+// Сохранённый отчёт годится, только если он за те же дни: вчерашний не показываем как «Сегодня»
+export async function cachedReport(venueId: number, p: Period) {
+  const c = await load<Cached | null>(reportKey(venueId, p), null);
+  return c && c.data.from === rangeOf(p).from ? c : null;
+}
 
 // Склад на сервере: граммы / мл / штуки → кг / л / штуки, как на кассе
 export function stockQty(serverUnit: string, base: number): { qty: number; unit: Unit } {
@@ -85,6 +95,7 @@ export type ShiftOrder = {
   at: number;
   staffName: string | null;
   total: number;
+  type?: 'takeaway' | 'inside' | null;
   parts: { method: string; amount: number }[];
   cashReceived: number | null;
   items: { name: string; nameUz: string; qty: number; price: number }[];
@@ -106,9 +117,13 @@ export type ShiftDetail = {
   orders: ShiftOrder[];
 };
 
-export async function fetchShift(token: string, id: number): Promise<ShiftDetail> {
+export async function fetchShift(token: string, venueId: number, id: number): Promise<ShiftDetail> {
   const data = await api<ShiftDetail>(`/owner/shifts/${id}`, { token, timeout: 15000 });
-  save(`shift:${id}`, data);
+  await save(shiftKey(venueId, id), data);
+  // храним только последние просмотренные смены
+  const seen = [id, ...(await load<number[]>(`shiftsSeen:${venueId}`, [])).filter((x) => x !== id)];
+  for (const old of seen.slice(KEEP_SHIFTS)) save(shiftKey(venueId, old), null);
+  save(`shiftsSeen:${venueId}`, seen.slice(0, KEEP_SHIFTS));
   return data;
 }
-export const cachedShift = (id: number) => load<ShiftDetail | null>(`shift:${id}`, null);
+export const cachedShift = (venueId: number, id: number) => load<ShiftDetail | null>(shiftKey(venueId, id), null);

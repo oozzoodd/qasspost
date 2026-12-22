@@ -2,13 +2,13 @@
 // Касса — продажи, смены, меню и склад. Телефон владельца — только отчёт, продавать с него нельзя.
 import React from 'react';
 import { View, ScrollView } from 'react-native';
-import { router } from 'expo-router';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import Animated from 'react-native-reanimated';
 import { colors, shadow } from '@/theme/tokens';
 import { motion } from '@/theme/motion';
 import { useApp } from '@/state/app';
 import { Txt } from '@/ui/Txt';
+import { resetTo } from '@/lib/nav';
 import { Icon, type IconName } from '@/ui/Icon';
 import { PressableScale } from '@/ui/PressableScale';
 import { haptic } from '@/lib/haptics';
@@ -19,7 +19,7 @@ export default function DeviceScreen() {
   const choose = (d: 'pos' | 'owner') => {
     haptic.select();
     setDevice(d);
-    router.replace('/');
+    resetTo('/');
   };
 
   const options: { value: 'pos' | 'owner'; icon: IconName; title: string; hint: string; accent: string; accentBg: string }[] = [

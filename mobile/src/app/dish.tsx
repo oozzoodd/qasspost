@@ -1,5 +1,5 @@
 // Экран 13: блюдо — добавление или изменение (на телефоне). Только для админа.
-import React, { useEffect } from 'react';
+import React, { useEffect, useState } from 'react';
 import { View } from 'react-native';
 import { router, useLocalSearchParams } from 'expo-router';
 import { SafeAreaView } from 'react-native-safe-area-context';
@@ -10,11 +10,15 @@ import { Icon } from '@/ui/Icon';
 import { PressableScale } from '@/ui/PressableScale';
 import { DishEditor } from '@/ui/DishEditor';
 import { KeyboardScroll } from '@/ui/KeyboardScroll';
+import { useLeaveGuard } from '@/lib/useLeaveGuard';
 
 export default function DishScreen() {
   const { t, name, admin } = useApp();
   const params = useLocalSearchParams<{ id?: string; cat?: string }>();
   const id = params.id ? Number(params.id) : undefined;
+
+  const [dirty, setDirty] = useState(false);
+  const leave = useLeaveGuard(dirty);
 
   useEffect(() => {
     if (!admin) router.back();
@@ -38,7 +42,7 @@ export default function DishScreen() {
               </Txt>
             </View>
           </View>
-          <DishEditor id={id} defaultCat={params.cat} onDone={() => router.back()} />
+          <DishEditor id={id} defaultCat={params.cat} onDirty={setDirty} onDone={() => leave(() => router.back())} />
         </KeyboardScroll>
       </>
     </SafeAreaView>

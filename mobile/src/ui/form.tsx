@@ -7,7 +7,7 @@ import { Icon, foodIcons, type IconName } from './Icon';
 import { PressableScale } from './PressableScale';
 import { tint } from './parts';
 
-export function Field({ label, value, onChange, placeholder, error }: { label: string; value: string; onChange: (v: string) => void; placeholder?: string; error?: boolean }) {
+export function Field({ label, value, onChange, placeholder, error, maxLength = 40 }: { label: string; value: string; onChange: (v: string) => void; placeholder?: string; error?: boolean; maxLength?: number }) {
   const [focus, setFocus] = useState(false);
   return (
     <View style={{ gap: 6 }}>
@@ -22,7 +22,7 @@ export function Field({ label, value, onChange, placeholder, error }: { label: s
         accessibilityLabel={label}
         onFocus={() => setFocus(true)}
         onBlur={() => setFocus(false)}
-        maxLength={40}
+        maxLength={maxLength}
         style={{
           height: 50,
           borderRadius: 14,

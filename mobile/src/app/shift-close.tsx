@@ -10,6 +10,7 @@ import { colors, money, shadow } from '@/theme/tokens';
 import { motion } from '@/theme/motion';
 import { useApp, type PayMethod } from '@/state/app';
 import { Txt } from '@/ui/Txt';
+import { resetTo } from '@/lib/nav';
 import { Icon } from '@/ui/Icon';
 import { Money } from '@/ui/Money';
 import { Button } from '@/ui/Button';
@@ -66,8 +67,7 @@ export default function ShiftCloseScreen() {
       // закрываем смену и выходим одновременно, чтобы касса под этим экраном не успела открыть «Открытие смены»
       closeShift(actual);
       logout();
-      if (router.canDismiss()) router.dismissAll();
-      router.replace('/login');
+      resetTo('/');
     }, 700);
   };
 
@@ -195,7 +195,7 @@ export default function ShiftCloseScreen() {
           <Txt v="bold" size={14} style={{ marginTop: 4 }}>
             {t('close.actual')}
           </Txt>
-          <MoneyInput value={actual} onChange={setActual} size={compact ? 20 : 22} height={56} unit={t('sum')} label={t('close.actual')} placeholder={money(summary.cashExpected)} error={diff != null && diff < 0} />
+          <MoneyInput value={actual} onChange={setActual} size={compact ? 20 : 22} height={56} unit={t('sum')} label={t('close.actual')} placeholder="" error={diff != null && diff < 0} />
           <Txt size={13} color={colors.muted}>
             {t('close.enter')}
           </Txt>

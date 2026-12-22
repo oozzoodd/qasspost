@@ -15,6 +15,7 @@ import { Button } from '@/ui/Button';
 import { QtyInput } from '@/ui/QtyInput';
 import { PressableScale } from '@/ui/PressableScale';
 import { KeyboardScroll } from '@/ui/KeyboardScroll';
+import { useLeaveGuard } from '@/lib/useLeaveGuard';
 
 export default function StockCountScreen() {
   const { t, name, products, admin, applyCount } = useApp();
@@ -22,6 +23,7 @@ export default function StockCountScreen() {
   const [ver, setVer] = useState<Record<number, number>>({}); // чтобы поле перерисовалось после «Совпадает»
   const [armed, setArmed] = useState(false);
   const done = useRef(false);
+  const leave = useLeaveGuard(Object.values(actual).some((v) => v != null));
 
   useEffect(() => {
     if (!admin && !done.current) router.back();
@@ -47,7 +49,7 @@ export default function StockCountScreen() {
     for (const p of products) if (actual[p.id] != null) filled[p.id] = actual[p.id] as number;
     applyCount(filled);
     haptic.success();
-    router.back();
+    leave(() => router.back());
   };
 
   return (
@@ -105,7 +107,7 @@ export default function StockCountScreen() {
                       <Icon name="check" size={20} color={colors.green} stroke={2.6} />
                     )}
                   </View>
-                  <QtyInput key={ver[p.id] ?? 0} value={a ?? null} onChange={(v) => set(p.id, v)} unit={unitLabel(p.unit, t)} label={name(p)} decimals={p.unit !== 'pcs'} placeholder={num(p.qty, p.unit === 'pcs' ? 0 : 2)} height={48} size={17} />
+                  <QtyInput key={ver[p.id] ?? 0} value={a ?? null} onChange={(v) => set(p.id, v)} unit={unitLabel(p.unit, t)} label={name(p)} decimals={p.unit !== 'pcs'} placeholder="" height={48} size={17} />
                 </View>
               );
             })}

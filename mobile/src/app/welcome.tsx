@@ -2,7 +2,6 @@
 // Тема меняется сразу при нажатии, чтобы человек видел, как будет выглядеть касса.
 import React, { useEffect } from 'react';
 import { View, Pressable, ScrollView } from 'react-native';
-import { router } from 'expo-router';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import Animated, { useAnimatedStyle, useSharedValue, withSpring, withTiming } from 'react-native-reanimated';
 import { colors, shadow, springs, type ThemeName } from '@/theme/tokens';
@@ -10,6 +9,7 @@ import { motion } from '@/theme/motion';
 import { useApp } from '@/state/app';
 import type { Lang } from '@/i18n/strings';
 import { Txt } from '@/ui/Txt';
+import { resetTo } from '@/lib/nav';
 import { Button } from '@/ui/Button';
 import { Icon } from '@/ui/Icon';
 import { haptic } from '@/lib/haptics';
@@ -153,7 +153,7 @@ export default function WelcomeScreen() {
             iconRight
             onPress={() => {
               finishOnboarding();
-              router.replace('/');
+              resetTo('/');
             }}
           />
         </Animated.View>

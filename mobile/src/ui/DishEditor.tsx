@@ -22,13 +22,16 @@ import { ProductPicker } from './stock';
 import type { RecipeLine } from '@/data/demo';
 import { fmtQty, recipeFactor, recipeUnit } from '@/lib/units';
 
-export function DishEditor({ id, defaultCat, onDone }: { id?: number; defaultCat?: string; onDone: () => void }) {
+// onDirty — есть ли несохранённые изменения: экран спросит, прежде чем уйти
+export function DishEditor({ id, defaultCat, onDone, onDirty }: { id?: number; defaultCat?: string; onDone: () => void; onDirty?: (dirty: boolean) => void }) {
   const { t, name, menu, categories, products, saveDish, deleteDish } = useApp();
   const { width } = useWindowDimensions();
   const narrow = width < 400; // на узком телефоне кнопки фото и поля техкарты — в столбик
   const photoBasis = narrow ? '100%' : '40%';
   const old = id != null ? menu.find((m) => m.id === id) : undefined;
-  const firstCat = old?.cat ?? defaultCat ?? categories[0]?.id ?? '';
+  const known = (c?: string) => (c && categories.some((x) => x.id === c) ? c : undefined);
+  // у блюда без категории её надо выбрать самому, новому блюду подставляем первую
+  const firstCat = old ? (known(old.cat) ?? '') : (known(defaultCat) ?? categories[0]?.id ?? '');
 
   const [nameUz, setNameUz] = useState(old?.name.uz ?? '');
   const [nameRu, setNameRu] = useState(old?.name.ru ?? '');
@@ -59,6 +62,14 @@ export function DishEditor({ id, defaultCat, onDone }: { id?: number; defaultCat
     const tm = setTimeout(() => setArmed(false), 3000);
     return () => clearTimeout(tm);
   }, [armed]);
+
+  // Изменилось ли что-то с открытия. Сравниваем с тем, что было в полях сначала.
+  const now = JSON.stringify([nameUz, nameRu, cat, price, iconChosen ? icon : null, photo ?? null, inSale, recipe]);
+  const [first] = useState(now);
+  const dirty = now !== first;
+  useEffect(() => {
+    onDirty?.(dirty);
+  }, [dirty, onDirty]);
 
   const category = categories.find((c) => c.id === cat);
   const tn = category?.tint ?? 'snack';
@@ -196,6 +207,11 @@ export function DishEditor({ id, defaultCat, onDone }: { id?: number; defaultCat
             );
           })}
         </View>
+        {categories.length === 0 || (tried && !cat) ? (
+          <Txt v="bold" size={13} color={colors.redInk}>
+            {t(categories.length === 0 ? 'dish.noCats' : 'dish.needCat')}
+          </Txt>
+        ) : null}
       </Section>
 
       <Section title={t('dish.price')}>
