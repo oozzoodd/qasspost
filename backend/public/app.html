@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>vzlyot.post</title>
+  <title>Qasso</title>
   <meta name="robots" content="noindex">  <!-- касса — рабочий экран, в поиске ей не место -->
 
   <link rel="icon" type="image/svg+xml" href="/favicon.svg">
@@ -1725,7 +1725,7 @@
 <!-- Видно, только если касса открыта как файл или скрипт не запустился -->
 <div id="file-notice">
   <div class="auth-box" style="text-align:center;">
-    <div class="auth-logo"><div class="icon"><svg viewBox="0 0 48 48" fill="none" stroke-linecap="round" aria-hidden="true"><path d="M11 40 23 16" stroke="#FF6A45" stroke-width="9"/><path d="M25 15 37 40" stroke="#F7F4EC" stroke-width="9"/><circle cx="24" cy="5.5" r="3.4" fill="#FFB627"/></svg></div><div class="name">vzlyot.post</div></div>
+    <div class="auth-logo"><div class="icon"><svg viewBox="165 155 700 700" fill="none" stroke-linecap="round" aria-hidden="true"><circle cx="471" cy="450" r="215" stroke="#FF6A45" stroke-width="113"/><path d="M635 534 830 729 783 733 780 780 732 783 729 830 534 635Z" fill="#F7F4EC"/><path d="M671 632 632 671M693 697 675 715" stroke="#1C2B45" stroke-width="26"/></svg></div><div class="name">Qasso</div></div>
     <p style="margin:12px 0 6px;font-weight:600;">Касса открыта как файл</p>
     <p class="muted-text" style="font-size:13px;line-height:1.6;">Чтобы касса заработала, запустите<br><strong>«Запустить кассу.bat»</strong> в папке проекта —<br>она откроется по адресу <strong>localhost:3000</strong>.</p>
   </div>
@@ -1734,13 +1734,13 @@
 <!-- ═══════════════ AUTH: OWNER LOGIN ═══════════════ -->
 <div class="auth-screen" id="screen-login">
   <div class="auth-box">
-    <div class="auth-logo"><div class="icon"><svg viewBox="0 0 48 48" fill="none" stroke-linecap="round" aria-hidden="true"><path d="M11 40 23 16" stroke="#FF6A45" stroke-width="9"/><path d="M25 15 37 40" stroke="#F7F4EC" stroke-width="9"/><circle cx="24" cy="5.5" r="3.4" fill="#FFB627"/></svg></div><div class="name">vzlyot.post</div></div>
+    <div class="auth-logo"><div class="icon"><svg viewBox="165 155 700 700" fill="none" stroke-linecap="round" aria-hidden="true"><circle cx="471" cy="450" r="215" stroke="#FF6A45" stroke-width="113"/><path d="M635 534 830 729 783 733 780 780 732 783 729 830 534 635Z" fill="#F7F4EC"/><path d="M671 632 632 671M693 697 675 715" stroke="#1C2B45" stroke-width="26"/></svg></div><div class="name">Qasso</div></div>
     <div class="auth-title" data-i18n="auth.loginTitle">Вход в систему</div>
     <div class="auth-error" id="login-error"></div>
     <div class="auth-field"><label data-i18n="auth.login">Телефон или email</label><input type="text" id="login-email" autocomplete="username" placeholder="+998 90 123 45 67"></div>
     <div class="auth-field"><label data-i18n="auth.password">Пароль</label><input type="password" id="login-password" placeholder="••••••••"></div>
     <button class="auth-btn" id="login-btn" onclick="doLogin()" data-i18n="auth.loginBtn">Войти</button>
-    <div class="auth-switch" data-i18n="auth.demoAccess">Demo доступ: demo@vzlyot.post / demo1234</div>
+    <div class="auth-switch" data-i18n="auth.demoAccess">Demo доступ: demo@qasso / demo1234</div>
     <div class="auth-switch"><span data-i18n="auth.noAccount">Нет аккаунта?</span> <a href="/#signup" data-i18n="auth.signupLink">Зарегистрироваться бесплатно</a></div>
   </div>
 </div>
@@ -1748,7 +1748,7 @@
 <!-- ═══════════════ AUTH: PIN LOGIN (staff) ═══════════════ -->
 <div class="auth-screen" id="screen-pin" style="display:none;">
   <div class="auth-box">
-    <div class="auth-logo"><div class="icon"><svg viewBox="0 0 48 48" fill="none" stroke-linecap="round" aria-hidden="true"><path d="M11 40 23 16" stroke="#FF6A45" stroke-width="9"/><path d="M25 15 37 40" stroke="#F7F4EC" stroke-width="9"/><circle cx="24" cy="5.5" r="3.4" fill="#FFB627"/></svg></div><div class="name" id="pin-venue-name">vzlyot.post</div></div>
+    <div class="auth-logo"><div class="icon"><svg viewBox="165 155 700 700" fill="none" stroke-linecap="round" aria-hidden="true"><circle cx="471" cy="450" r="215" stroke="#FF6A45" stroke-width="113"/><path d="M635 534 830 729 783 733 780 780 732 783 729 830 534 635Z" fill="#F7F4EC"/><path d="M671 632 632 671M693 697 675 715" stroke="#1C2B45" stroke-width="26"/></svg></div><div class="name" id="pin-venue-name">Qasso</div></div>
     <div class="auth-title" data-i18n="auth.pinTitle">Введите PIN-код</div>
     <div class="auth-error" id="pin-error"></div>
     <div class="pin-display" id="pin-display"></div>
@@ -1778,8 +1778,8 @@
 <div class="app" id="app" style="display:none;">
   <aside class="sidebar">
     <div class="sidebar-logo">
-      <div class="logo-icon"><svg viewBox="0 0 48 48" fill="none" stroke-linecap="round" aria-hidden="true"><path d="M11 40 23 16" stroke="#FF6A45" stroke-width="9"/><path d="M25 15 37 40" stroke="#F7F4EC" stroke-width="9"/><circle cx="24" cy="5.5" r="3.4" fill="#FFB627"/></svg></div>
-      <span class="logo-name" id="brand-name">vzlyot.post</span>
+      <div class="logo-icon"><svg viewBox="165 155 700 700" fill="none" stroke-linecap="round" aria-hidden="true"><circle cx="471" cy="450" r="215" stroke="#FF6A45" stroke-width="113"/><path d="M635 534 830 729 783 733 780 780 732 783 729 830 534 635Z" fill="#F7F4EC"/><path d="M671 632 632 671M693 697 675 715" stroke="#1C2B45" stroke-width="26"/></svg></div>
+      <span class="logo-name" id="brand-name">Qasso</span>
     </div>
     <nav class="nav">
       <!-- Только пять разделов: остальное (техкарты, клиенты, аналитика, финансы) выключено в config/plans.js -->
@@ -2386,7 +2386,7 @@ const I18N = {
     'upgrade.onBusiness': 'Доступно на тарифе «Бизнес».',
     'nav.finance': 'Финансы',
     'nav.settings': 'Настройки',
-    'common.appTitle': 'vzlyot.post — Кассовая система',
+    'common.appTitle': 'Qasso — Кассовая система',
     'common.currency': 'сум',
     'mobile.stock': 'Склад',
     'mobile.switchStaff': 'Сменить',
@@ -2400,7 +2400,7 @@ const I18N = {
     'auth.email': 'Email',
     'auth.password': 'Пароль',
     'auth.loginBtn': 'Войти',
-    'auth.demoAccess': 'Demo доступ: demo@vzlyot.post / demo1234',
+    'auth.demoAccess': 'Demo доступ: demo@qasso / demo1234',
     'auth.pinTitle': 'Введите PIN-код',
     'auth.logoutVenue': '← Выйти из заведения',
     'auth.ownerPinLink': 'Владелец: задать или сбросить PIN',
@@ -2993,7 +2993,7 @@ const I18N = {
     'upgrade.onBusiness': '«Biznes» tarifida mavjud.',
     'nav.finance': 'Moliya',
     'nav.settings': 'Sozlamalar',
-    'common.appTitle': 'vzlyot.post — Kassa tizimi',
+    'common.appTitle': 'Qasso — Kassa tizimi',
     'common.currency': 'so‘m',
     'mobile.stock': 'Ombor',
     'mobile.switchStaff': 'Almashtirish',
@@ -3007,7 +3007,7 @@ const I18N = {
     'auth.email': 'Email',
     'auth.password': 'Parol',
     'auth.loginBtn': 'Kirish',
-    'auth.demoAccess': 'Demo kirish: demo@vzlyot.post / demo1234',
+    'auth.demoAccess': 'Demo kirish: demo@qasso / demo1234',
     'auth.pinTitle': 'PIN-kodni kiriting',
     'auth.logoutVenue': '← Muassasadan chiqish',
     'auth.ownerPinLink': 'Egasi: PIN o‘rnatish yoki tiklash',
@@ -3608,7 +3608,7 @@ async function doLogin() {
 }
 
 function showPinScreen() {
-  document.getElementById('pin-venue-name').textContent = venueInfo?.name || 'vzlyot.post';
+  document.getElementById('pin-venue-name').textContent = venueInfo?.name || 'Qasso';
   pinInput = '';
   renderPinDisplay();
   showScreen('pin');
@@ -3798,7 +3798,7 @@ async function startApp({ silentAuthRestore = false } = {}) {
     currentShift = shiftData;
     dailySummary = summaryData;
 
-    document.getElementById('brand-name').textContent = venueInfo?.name || 'vzlyot.post';
+    document.getElementById('brand-name').textContent = venueInfo?.name || 'Qasso';
 
     applyRolePermissions();
     setupUserCard();
@@ -5986,7 +5986,7 @@ function renderReceiptHtml(m) {
     ${m.bonus > 0 ? row(t('print.bonus'), fmt(m.bonus)) : ''}
     ${m.cancelled ? `<div class="rc-cancelled">${t('print.cancelled')}</div>` : ''}
     ${m.footer ? line + `<div class="rc-text">${esc(m.footer)}</div>` : ''}
-    <div class="rc-center rc-small" style="margin-top:6px;">vzlyot.post</div>
+    <div class="rc-center rc-small" style="margin-top:6px;">Qasso</div>
   </div>`;
 }
 

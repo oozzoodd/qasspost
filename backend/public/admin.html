@@ -4,7 +4,7 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <meta name="robots" content="noindex">
-<title>vzlyot.post — админ-панель</title>
+<title>Qasso — админ-панель</title>
 <link rel="icon" type="image/svg+xml" href="/favicon.svg">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
@@ -136,7 +136,7 @@
 
 <div id="login-screen" class="wrap" style="display:none;">
   <form class="login" id="login-form">
-    <h1>Админ-панель vzlyot.post</h1>
+    <h1>Админ-панель Qasso</h1>
     <p>Введите секретный ключ ADMIN_KEY. Он задан в настройках сервера (Railway → Variables) или показан в окне локального запуска.</p>
     <div class="field"><label for="admin-key">Ключ</label><input type="password" id="admin-key" autocomplete="current-password"></div>
     <div class="error" id="login-error" role="alert"></div>
@@ -148,8 +148,8 @@
   <div class="bar">
     <div class="bar-in">
       <div class="brand">
-        <svg viewBox="0 0 48 48" fill="none" stroke-linecap="round" aria-hidden="true"><path d="M11 40 23 16" stroke="#FF6A45" stroke-width="9"/><path d="M25 15 37 40" stroke="#F7F4EC" stroke-width="9"/><circle cx="24" cy="5.5" r="3.4" fill="#FFB627"/></svg>
-        vzlyot.post <small>админ-панель</small>
+        <svg viewBox="165 155 700 700" fill="none" stroke-linecap="round" aria-hidden="true"><circle cx="471" cy="450" r="215" stroke="#FF6A45" stroke-width="113"/><path d="M635 534 830 729 783 733 780 780 732 783 729 830 534 635Z" fill="#F7F4EC"/><path d="M671 632 632 671M693 697 675 715" stroke="#1C2B45" stroke-width="26"/></svg>
+        Qasso <small>админ-панель</small>
       </div>
       <div class="tabs">
         <button type="button" data-tab="clients" class="on">Клиенты</button>
@@ -198,7 +198,7 @@
 
 <script>
 // ═══════════════════════════════════════════════════════════
-// Админ-панель vzlyot.post: клиенты, подписки, оплаты, активность.
+// Админ-панель Qasso: клиенты, подписки, оплаты, активность.
 // Ключ хранится в этом браузере; кнопка «Выйти» его стирает.
 // ═══════════════════════════════════════════════════════════
 let adminKey = localStorage.getItem('qp_admin_key') || '';

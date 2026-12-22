@@ -88,7 +88,7 @@ app.use(express.static(path.join(__dirname, 'public')));
 
 // Проверка что сервер живой (Railway health check)
 app.get('/health', (req, res) => {
-  res.json({ status: 'ok', service: 'vzlyot.post API', version: '1.0.0' });
+  res.json({ status: 'ok', service: 'Qasso API', version: '1.0.0' });
 });
 
 // Тарифы, цены и контакты поддержки для лендинга и кассы (config/plans.js, config/support.js)
@@ -130,6 +130,6 @@ migrate()
   .catch(err => console.error('❌ Миграция базы не удалась:', err.message))
   .finally(() => {
     app.listen(PORT, () => {
-      console.log(`🚀 vzlyot.post API запущен на порту ${PORT}`);
+      console.log(`🚀 Qasso API запущен на порту ${PORT}`);
     });
   });

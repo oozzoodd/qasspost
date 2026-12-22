@@ -12,7 +12,7 @@ async function init() {
   console.log('✅ Таблицы созданы');
 
   // Проверяем — может demo уже есть
-  const existing = await pool.query('SELECT id FROM accounts WHERE email = $1', ['demo@vzlyot.post']);
+  const existing = await pool.query('SELECT id FROM accounts WHERE email = ANY($1)', [['demo@qasso', 'demo@vzlyot.post']]);
   if (existing.rows.length) {
     console.log('ℹ️  Demo аккаунт уже существует, пропускаю');
     process.exit(0);
@@ -24,7 +24,7 @@ async function init() {
   const accRes = await pool.query(
     `INSERT INTO accounts (name, email, password_hash, plan, status, expires_at)
      VALUES ($1,$2,$3,$4,$5, NOW() + INTERVAL '30 days') RETURNING id`,
-    ['Демо Бургерная', 'demo@vzlyot.post', passwordHash, 'business', 'trial']
+    ['Демо Бургерная', 'demo@qasso', passwordHash, 'business', 'trial']
   );
   const accountId = accRes.rows[0].id;
 
@@ -141,7 +141,7 @@ async function init() {
 
   console.log('✅ Demo данные созданы!');
   console.log('');
-  console.log('   Логин:  demo@vzlyot.post');
+  console.log('   Логин:  demo@qasso');
   console.log('   Пароль: demo1234');
   console.log('   PIN:    1111 (владелец), 2222 (админ), 3333 (кассир)');
   console.log('');

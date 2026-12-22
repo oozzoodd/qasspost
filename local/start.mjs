@@ -1,4 +1,4 @@
-// Запуск vzlyot.post на своём компьютере: база PostgreSQL + сервер кассы.
+// Запуск Qasso на своём компьютере: база PostgreSQL + сервер кассы.
 // База хранится в local/data и не уходит в git. Остановка — Ctrl+C или закрыть окно.
 
 import fs from 'fs';
@@ -129,7 +129,7 @@ try {
   console.log(`   Сайт:    http://localhost:${APP_PORT}`);
   console.log(`   Касса:   http://localhost:${APP_PORT}/app`);
   console.log(`   Админка: http://localhost:${APP_PORT}/admin.html   (ключ: ${secrets.adminKey})`);
-  console.log('   Демо:    demo@vzlyot.post / demo1234, PIN 1111');
+  console.log('   Демо:    demo@qasso / demo1234, PIN 1111');
   console.log('   Остановить: Ctrl+C или закрыть это окно');
   console.log('');
 

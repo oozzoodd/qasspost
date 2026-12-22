@@ -20,6 +20,13 @@ function accountPublic(a) {
 // Логин — номер телефона или email (у старых аккаунтов телефона может не быть)
 async function findAccountByLogin(login) {
   const value = String(login ?? '').trim();
+  // Демо-вход теперь demo@qasso; сам аккаунт мог быть создан ещё под старым названием
+  if (value.toLowerCase() === 'demo@qasso') {
+    const demo = await pool.query(
+      `SELECT * FROM accounts WHERE email IN ('demo@qasso', 'demo@vzlyot.post') ORDER BY (email = 'demo@qasso') DESC LIMIT 1`
+    );
+    return demo.rows[0];
+  }
   if (!value) return null;
   if (value.includes('@')) {
     const r = await pool.query('SELECT * FROM accounts WHERE LOWER(email) = LOWER($1)', [value]);
